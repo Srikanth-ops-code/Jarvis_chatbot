@@ -1,1 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#080d19">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Jarvis">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon-192.png">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<title>VEDIT JARVIS</title><link rel="stylesheet" href="/static/style.css"></head>
+<body><main class="shell">
+<header><div><div class="eyebrow">VEDIT • PERSONAL AI</div><h1>JARVIS</h1><p class="sub">Voice assistant · laptop &amp; phone</p></div>
+<div class="status"><span id="statusDot"></span><span id="statusText">Checking services…</span></div></header>
+
+<section class="orb-panel">
+  <button id="orb" class="orb" aria-label="Tap to talk to Jarvis" type="button">
+    <div class="orb-core"></div><div class="ring ring1"></div><div class="ring ring2"></div><div class="ring ring3"></div>
+  </button>
+  <div id="orbCaption" class="orb-caption">TAP THE ORB AND SPEAK</div>
+  <div id="liveText" class="live-text"></div>
+</section>
+
+<section class="voice-bar">
+  <label class="toggle"><input type="checkbox" id="handsFree"><span></span>Hands-free: say “Jarvis”</label>
+  <label class="toggle"><input type="checkbox" id="speakReplies" checked><span></span>Speak answers</label>
+</section>
+
+<details class="settings-wrap"><summary>Settings</summary>
+<section class="settings">
+  <label>AI provider<select id="provider"><option value="auto">Auto</option><option value="ollama">Ollama (local)</option><option value="gemini">Gemini</option></select></label>
+  <label>Web search<select id="web"><option value="auto">Auto (when needed)</option><option value="on">Always</option><option value="off">Off</option></select></label>
+  <label>Pause before I reply<select id="pause"><option value="1300">Short (1.3 s)</option><option value="2000" selected>Normal (2 s)</option><option value="3000">Long (3 s)</option><option value="4500">Very long (4.5 s)</option></select></label>
+  <label>Language<select id="lang"><option value="en-IN">English (India)</option><option value="en-US">English (US)</option><option value="en-GB">English (UK)</option><option value="hi-IN">Hindi</option><option value="te-IN">Telugu</option><option value="ta-IN">Tamil</option></select></label>
+  <div id="keyRow" class="key-row hidden">
+    <label>Gemini API key<input id="geminiKey" type="password" placeholder="Paste key (stored encrypted locally)"></label>
+    <button id="saveKey" class="secondary" type="button">Save key</button>
+  </div>
+</section>
+<p id="installHint" class="hint"></p>
+</details>
+
+<section class="chat"><div id="messages" class="messages"><div class="welcome">Hello. I'm VEDIT JARVIS. Tap the orb or the mic and ask me anything.</div></div>
+<form id="chatForm"><input id="question" autocomplete="off" placeholder="Type or tap the mic…" required>
+<button id="micBtn" class="mic" type="button" aria-label="Speak">🎤</button><button id="sendBtn">Send</button></form></section>
+
+<section id="actionPanel" class="action-panel hidden"><h2>Confirm action</h2><p id="actionWhere">Nothing runs until you approve.</p><div id="actions"></div>
+<button id="approve" class="danger" type="button">Yes, do it</button> <button id="cancel" class="secondary" type="button">No</button></section>
+
+<div id="pinOverlay" class="pin-overlay hidden"><form id="pinForm" class="pin-card">
+  <h2>Enter PIN</h2><p>Use the 6-digit PIN shown on your laptop when you started JARVIS.</p>
+  <input id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="••••••" required>
+  <button>Unlock</button><p id="pinError" class="pin-error"></p></form></div>
+
+<footer>Actions such as “open Chrome” run on the laptop running JARVIS.</footer>
+</main><script src="/static/app.js"></script></body></html>
 
