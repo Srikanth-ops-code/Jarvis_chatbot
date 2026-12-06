@@ -1,6 +1,3 @@
-# Jarvis_chatbot
-local _chat_experience
-
 # VEDIT JARVIS — voice assistant for laptop and phone
 
 Say **"Hey Jarvis"** on your laptop at any time, even when no window is open, and JARVIS answers out loud.
