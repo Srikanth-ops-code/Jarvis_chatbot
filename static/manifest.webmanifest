@@ -1,0 +1,19 @@
+{
+  "name": "VEDIT JARVIS",
+  "short_name": "Jarvis",
+  "description": "Personal voice assistant",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#080d19",
+  "theme_color": "#080d19",
+  "icons": [
+    {"src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "Talk to Jarvis", "url": "/?talk=1", "icons": [{"src": "/static/icon-192.png", "sizes": "192x192"}]},
+    {"name": "Hands-free mode", "url": "/?handsfree=1", "icons": [{"src": "/static/icon-192.png", "sizes": "192x192"}]}
+  ]
+}
