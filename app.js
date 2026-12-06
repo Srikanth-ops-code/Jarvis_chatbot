@@ -1,0 +1,456 @@
+// VEDIT JARVIS web app: chat + voice (laptop and phone).
+const $ = id => document.getElementById(id);
+let history = [], pendingActions = [], busy = false, isLaptop = false;
+
+// ---------------------------------------------------------------- settings memory
+const PREFS_KEY = "jarvisPrefs";
+function loadPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
+    for (const id of ["provider", "web", "lang", "pause"]) if (p[id]) $(id).value = p[id];
+    if (typeof p.speakReplies === "boolean") $("speakReplies").checked = p.speakReplies;
+  } catch {}
+}
+function savePrefs() {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({
+      provider: $("provider").value, web: $("web").value, lang: $("lang").value, pause: $("pause").value,
+      speakReplies: $("speakReplies").checked }));
+  } catch {}
+}
+["provider", "web", "lang", "pause", "speakReplies"].forEach(id => $(id).addEventListener("change", savePrefs));
+
+// ---------------------------------------------------------------- UI helpers
+function addMessage(role, text) {
+  const el = document.createElement("div"); el.className = "message " + role;
+  const label = document.createElement("b"); label.textContent = role === "assistant" ? "JARVIS" : "YOU";
+  const body = document.createElement("div"); body.textContent = text;
+  el.append(label, body); $("messages").append(el); $("messages").scrollTop = $("messages").scrollHeight;
+  return el;
+}
+function addSources(el, sources) {
+  if (!sources || !sources.length) return;
+  const box = document.createElement("div"); box.className = "sources";
+  sources.slice(0, 4).forEach(s => {
+    const a = document.createElement("a"); a.href = s.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+    a.textContent = s.title; box.append(a);
+  });
+  el.append(box);
+}
+function setState(state, caption) {
+  // state: idle | wake | listening | thinking | speaking
+  document.body.dataset.state = state;
+  const defaults = {
+    idle: $("handsFree").checked ? "SAY “JARVIS”…" : "TAP THE ORB AND SPEAK",
+    wake: "SAY “JARVIS”…", listening: "LISTENING…", thinking: "THINKING…", speaking: "SPEAKING…" };
+  $("orbCaption").textContent = caption || defaults[state] || "";
+}
+function chime(freq = 880) {
+  try {
+    const ctx = chime.ctx || (chime.ctx = new (window.AudioContext || window.webkitAudioContext)());
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = freq; g.gain.setValueAtTime(0.08, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.18);
+    o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.2);
+  } catch {}
+}
+
+// ---------------------------------------------------------------- API
+async function api(path, body) {
+  const opts = body === undefined ? {} :
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, { credentials: "same-origin", ...opts });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && d.needPin) { showPin(); throw Error("PIN required"); }
+  if (!r.ok) throw Error(d.error || `Request failed (${r.status})`);
+  return d;
+}
+
+async function refreshStatus() {
+  try {
+    const d = await api("/api/status");
+    if (d.needPin) return showPin();
+    isLaptop = !!d.isLaptop;
+    if (d.cloud) document.querySelector("footer").textContent = "JARVIS cloud · links and apps open on this device.";
+    $("keyRow").classList.toggle("hidden", !isLaptop);
+    const good = d.local.running || d.geminiConfigured;
+    $("statusDot").className = good ? "good" : "bad";
+    $("statusText").textContent =
+      `Ollama: ${d.local.running ? (d.local.modelInstalled ? "ready" : "model missing") : "offline"} · ` +
+      `Gemini: ${d.geminiConfigured ? "on" : "off"}`;
+  } catch (e) { if (e.message !== "PIN required") $("statusText").textContent = "Server unavailable"; }
+}
+
+// ---------------------------------------------------------------- PIN (phones)
+function showPin() { $("pinOverlay").classList.remove("hidden"); setTimeout(() => $("pin").focus(), 50); }
+$("pinForm").onsubmit = async e => {
+  e.preventDefault(); $("pinError").textContent = "";
+  try {
+    await api("/api/login", { pin: $("pin").value.trim() });
+    $("pinOverlay").classList.add("hidden"); $("pin").value = ""; refreshStatus();
+  } catch (err) { $("pinError").textContent = err.message; }
+};
+
+$("saveKey").onclick = async () => {
+  try {
+    const d = await api("/api/key", { key: $("geminiKey").value });
+    $("geminiKey").value = "";
+    alert(d.configured ? "Gemini key saved securely on this computer." : "Gemini key cleared.");
+    refreshStatus();
+  } catch (e) { alert(e.message); }
+};
+
+// ---------------------------------------------------------------- text to speech
+let voicesReady = false;
+function pickVoice(lang) {
+  const voices = speechSynthesis.getVoices();
+  return voices.find(v => v.lang === lang) || voices.find(v => v.lang.startsWith(lang.slice(0, 2))) || null;
+}
+function speak(text) {
+  return new Promise(resolve => {
+    if (!$("speakReplies").checked || !("speechSynthesis" in window) || !text) return resolve();
+    const clean = text.replace(/https?:\/\/\S+/g, "").replace(/[*_#`>|]/g, "").slice(0, 1500);
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(clean);
+    u.lang = $("lang").value; const v = pickVoice(u.lang); if (v) u.voice = v;
+    u.rate = 1.05;
+    u.onend = u.onerror = () => resolve();
+    setState("speaking"); speechSynthesis.speak(u);
+    // Safety net: some mobile browsers never fire onend.
+    setTimeout(resolve, 2000 + clean.length * 90);
+  });
+}
+function unlockSpeech() {
+  // iOS only allows speech after a tap; speaking an empty utterance unlocks it.
+  if (voicesReady || !("speechSynthesis" in window)) return;
+  voicesReady = true; const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u);
+}
+
+// ---------------------------------------------------------------- speech to text
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let wakeRec = null, wakeWanted = false;
+
+// Listens until you have really finished speaking:
+//  - waits up to `firstWaitMs` for you to start,
+//  - then keeps listening through short pauses and only stops after `pauseMs` of silence
+//    (setting "Pause before I reply"), or when you tap the orb / mic again.
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
+let activeListen = null;   // lets a tap on the orb finish listening early
+function pauseSetting() { return Number($("pause").value) || 2000; }
+
+function listenOnce({ firstWaitMs = 8000, pauseMs = pauseSetting(), maxMs = 90000, prefix = "" } = {}) {
+  return new Promise((resolve, reject) => {
+    if (!SR) return reject(Error("Voice input isn't supported in this browser. Use Chrome (Android/PC) or Safari (iPhone)."));
+    let committed = prefix ? prefix + " " : "";  // text from finished recognition sessions
+    let session = "";                               // text from the current session
+    let heard = !!prefix, lastHeard = Date.now(), done = false, rec = null;
+    const t0 = Date.now();
+    const show = () => { $("liveText").textContent = (committed + session).trim(); };
+    const finish = () => {
+      if (done) return; done = true; activeListen = null; clearInterval(timer);
+      if (rec) { rec.onend = null; try { rec.stop(); } catch {} }
+      $("liveText").textContent = "";
+      resolve((committed + session).replace(/\s+/g, " ").trim());
+    };
+    activeListen = finish;
+    const startSession = () => {
+      rec = new SR();
+      rec.lang = $("lang").value; rec.interimResults = true; rec.maxAlternatives = 1;
+      // Android Chrome repeats words in continuous mode, so there we restart short sessions instead.
+      rec.continuous = !IS_ANDROID;
+      session = "";
+      rec.onresult = e => {
+        let txt = "";
+        for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript + " ";
+        session = txt.trim(); heard = true; lastHeard = Date.now(); show();
+      };
+      rec.onerror = e => {
+        if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+          done = true; activeListen = null; clearInterval(timer);
+          reject(Error("Microphone permission was blocked. Allow the mic for this site and try again."));
+        }
+      };
+      rec.onend = () => {
+        // The browser stopped by itself (e.g. after a breath) - keep going unless you're finished.
+        committed += session ? session + " " : ""; session = "";
+        if (!done) setTimeout(() => { if (!done) { try { startSession(); } catch { finish(); } } }, 60);
+      };
+      try { rec.start(); } catch (err) { finish(); }
+    };
+    const timer = setInterval(() => {
+      const now = Date.now();
+      if (heard && now - lastHeard > pauseMs) finish();
+      else if (!heard && now - t0 > firstWaitMs) finish();
+      else if (now - t0 > maxMs) finish();
+    }, 150);
+    setState("listening", "LISTENING… TAP TO FINISH");
+    startSession();
+  });
+}
+
+// Hands-free: keep listening for the word "Jarvis" while this page is open.
+function startWake() {
+  if (!SR) { alert("Hands-free mode needs Chrome (Android/PC) or Safari (iPhone)."); $("handsFree").checked = false; return; }
+  wakeWanted = true; if (wakeRec || busy) return;
+  const rec = new SR(); wakeRec = rec;
+  rec.lang = $("lang").value; rec.continuous = true; rec.interimResults = false;
+  rec.onresult = e => {
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (!e.results[i].isFinal) continue;
+      const heard = e.results[i][0].transcript;
+      const m = heard.match(/\b(?:hey |ok |okay |hi )?(jarvis|jervis)\b[\s,.!?]*(.*)$/i);
+      if (m) {
+        stopWake(false);
+        onWake(m[2].trim());
+        return;
+      }
+    }
+  };
+  rec.onerror = e => { if (e.error === "not-allowed") { $("handsFree").checked = false; wakeWanted = false; alert("Microphone permission was blocked."); } };
+  rec.onend = () => { wakeRec = null; if (wakeWanted && !busy) setTimeout(startWake, 250); };
+  try { rec.start(); setState("wake"); } catch { wakeRec = null; }
+}
+function stopWake(forever = true) {
+  if (forever) wakeWanted = false;
+  const r = wakeRec; wakeRec = null;
+  if (r) { r.onend = null; try { r.abort(); } catch {} }
+}
+async function onWake(command) {
+  chime(1100);
+  // Keep listening after "Jarvis …" so a longer request isn't cut off at the first pause.
+  try { command = await listenOnce({ firstWaitMs: command ? 1500 : 7000, prefix: command }); }
+  catch (e) { addMessage("assistant", e.message); }
+  if (command) await ask(command, true);
+  else { setState("idle"); resumeWake(); }
+}
+function resumeWake() { if ($("handsFree").checked && !busy) { wakeWanted = true; startWake(); } else setState("idle"); }
+
+// Screen wake lock keeps the phone awake in hands-free mode (mic stops when the screen sleeps).
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && "wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+    else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch {}
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && $("handsFree").checked) { keepAwake(true); resumeWake(); }
+});
+
+$("handsFree").onchange = () => {
+  unlockSpeech();
+  if ($("handsFree").checked) { startWake(); keepAwake(true); } else { stopWake(); keepAwake(false); setState("idle"); }
+};
+
+// ---------------------------------------------------------------- talk / ask
+async function talk() {
+  if (activeListen) { activeListen(); return; }        // tap again = "I'm done, answer now"
+  if (busy) { speechSynthesis.cancel(); return; }
+  unlockSpeech(); stopWake(false); chime(1100);
+  try {
+    const text = await listenOnce();
+    if (text) await ask(text, true); else { setState("idle"); resumeWake(); }
+  } catch (e) { addMessage("assistant", e.message); setState("idle"); }
+}
+$("orb").onclick = talk;
+$("micBtn").onclick = talk;
+
+// Speak sentence by sentence while the answer is still arriving.
+function queueSpeak(text) {
+  if (!$("speakReplies").checked || !("speechSynthesis" in window)) return;
+  const clean = text.replace(/https?:\/\/\S+/g, "").replace(/[*_#`>|]/g, "").trim();
+  if (!clean) return;
+  const u = new SpeechSynthesisUtterance(clean);
+  u.lang = $("lang").value; const v = pickVoice(u.lang); if (v) u.voice = v;
+  u.rate = 1.05; setState("speaking"); speechSynthesis.speak(u);
+}
+function speechDone(maxMs = 60000) {
+  return new Promise(resolve => {
+    if (!("speechSynthesis" in window)) return resolve();
+    const t0 = Date.now();
+    const tick = () => (!speechSynthesis.speaking && !speechSynthesis.pending) || Date.now() - t0 > maxMs
+      ? resolve() : setTimeout(tick, 150);
+    setTimeout(tick, 150);
+  });
+}
+function takeSentences(buf, first) {
+  // Returns [sentences ready to speak, remaining text]
+  const out = []; let m;
+  const re = /^([\s\S]{8,}?[.!?])["')\]]*\s+/;
+  while ((m = buf.match(re))) { out.push(m[1]); buf = buf.slice(m[0].length); }
+  if (!out.length && first && buf.length > 120 && buf.indexOf(",", 50) > 0) {
+    const cut = buf.indexOf(",", 50) + 1; out.push(buf.slice(0, cut)); buf = buf.slice(cut);
+  }
+  return [out, buf];
+}
+
+async function ask(q, viaVoice = false) {
+  if (busy) return;
+  busy = true; stopWake(false);
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  addMessage("user", q); history.push({ role: "user", content: q });
+  $("sendBtn").disabled = true; setState("thinking");
+  const t0 = performance.now();
+  let el = null, body = null, full = "", toSpeak = "", spokeAny = false, done = null;
+  try {
+    const r = await fetch("/api/stream", {
+      method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: q, history: history.slice(-9, -1), provider: $("provider").value,
+                             web: $("web").value, voice: viaVoice || $("speakReplies").checked }) });
+    if (r.status === 401) { showPin(); throw Error("PIN required"); }
+    if (!r.ok || !r.body) { const d = await r.json().catch(() => ({})); throw Error(d.error || `Request failed (${r.status})`); }
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let pending = "";
+    while (true) {
+      const { value, done: end } = await reader.read();
+      if (end) break;
+      pending += dec.decode(value, { stream: true });
+      let nl;
+      while ((nl = pending.indexOf("\n")) >= 0) {
+        const raw = pending.slice(0, nl).trim(); pending = pending.slice(nl + 1);
+        if (!raw) continue;
+        const msg = JSON.parse(raw);
+        if (msg.type === "error") throw Error(msg.error);
+        if (msg.type === "text") {
+          if (!el) { el = addMessage("assistant", ""); body = el.lastChild; console.log(`JARVIS first words after ${Math.round(performance.now() - t0)} ms`); }
+          full += msg.text; body.textContent = full; $("messages").scrollTop = $("messages").scrollHeight;
+          toSpeak += msg.text;
+          const [ready, rest] = takeSentences(toSpeak, !spokeAny);
+          ready.forEach(queueSpeak); if (ready.length) spokeAny = true; toSpeak = rest;
+        }
+        if (msg.type === "done") done = msg;
+      }
+    }
+    if (toSpeak.trim()) queueSpeak(toSpeak);
+    if (!el) el = addMessage("assistant", full || "(no answer)");
+    if (done) {
+      addSources(el, done.sources);
+      const tag = document.createElement("small"); tag.className = "meta";
+      tag.textContent = `${done.provider || ""} · ${((performance.now() - t0) / 1000).toFixed(1)}s`;
+      el.append(tag);
+    }
+    history.push({ role: "assistant", content: full });
+    await speechDone();
+    await showResults(done && done.results, viaVoice);
+    await handleActions((done && done.actions) || [], viaVoice);
+  } catch (err) {
+    addMessage("assistant", "Error: " + err.message);
+    if (err.message !== "PIN required") await speak("Sorry, something went wrong.");
+  } finally {
+    busy = false; $("sendBtn").disabled = false; setState("idle");
+    resumeWake();
+  }
+}
+
+$("chatForm").onsubmit = e => {
+  e.preventDefault(); unlockSpeech();
+  const q = $("question").value.trim(); if (!q) return;
+  $("question").value = ""; ask(q, false);
+};
+
+// ---------------------------------------------------------------- actions
+// On the phone, websites and YouTube open right here (in the app if installed, e.g. YouTube).
+function openOnDevice(url, androidApp) {
+  if (androidApp && IS_ANDROID) {
+    // Launch the installed Android app; if it isn't installed, Chrome opens the link instead.
+    location.href = "intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;" +
+      `package=${androidApp};S.browser_fallback_url=${encodeURIComponent(url)};end`;
+    return;
+  }
+  const w = window.open(url, "_blank");
+  if (w) { try { w.opener = null; } catch {} } else location.href = url;  // pop-up blocked after a voice command: open in this tab instead
+}
+function openButton(url, androidApp, label) {
+  // Backup: some phones only allow opening apps after a tap.
+  const el = addMessage("assistant", label || "Opening…");
+  const b = document.createElement("button"); b.type = "button"; b.className = "secondary copy-btn";
+  b.textContent = "Open ↗"; b.onclick = () => openOnDevice(url, androidApp); el.append(b);
+}
+// Cloud version: documents can't be typed for you, so the text is copied for pasting.
+async function copyForPaste(text) {
+  let copied = false;
+  try { await navigator.clipboard.writeText(text); copied = true; } catch {}
+  const el = addMessage("assistant", text);
+  const b = document.createElement("button"); b.type = "button"; b.className = "secondary copy-btn";
+  b.textContent = copied ? "Copied ✓ (tap to copy again)" : "Copy text";
+  b.onclick = async () => { try { await navigator.clipboard.writeText(text); b.textContent = "Copied ✓"; } catch {} };
+  el.append(b);
+}
+async function showResults(results, viaVoice = false) {
+  const next = [];
+  for (const x of results || []) {
+    if (x.copy_text) { await copyForPaste(x.copy_text); addMessage("assistant", x.result); await speak(x.result); }
+    if (x.open_url) {
+      if (!isLaptop) openButton(x.open_url, x.android_app, x.type === "whatsapp_message" ? x.result : x.result.replace(/^Opening /, "Opening: "));
+      openOnDevice(x.open_url, x.android_app);
+      continue;
+    }
+    if (x.copy_text) continue;
+    addMessage("assistant", (x.ok ? "✓ " : "✕ ") + x.result);
+    if (!x.ok) await speak("I couldn't do that. " + x.result);
+    if (x.confirm_next) next.push(x.confirm_next);   // e.g. "Send 'hi' to Ravi?"
+  }
+  if (next.length) await handleActions(next, viaVoice);
+}
+async function runActions(actions, viaVoice = false) {
+  const d = await api("/api/execute", { actions });
+  await showResults(d.results, viaVoice);
+}
+function confirmByPanel(actions) {
+  return new Promise(resolve => {
+    $("actions").replaceChildren();
+    actions.forEach(a => {
+      const card = document.createElement("div"); card.className = "action-card";
+      const title = document.createElement("b"); title.textContent = a.label || a.type;
+      const args = document.createElement("pre"); args.textContent = JSON.stringify(a.args, null, 2);
+      card.append(title, args); $("actions").append(card);
+    });
+    $("actionWhere").textContent = isLaptop ? "Nothing runs until you approve." : "This will run on your laptop.";
+    $("actionPanel").classList.remove("hidden");
+    $("approve").onclick = () => { $("actionPanel").classList.add("hidden"); resolve(true); };
+    $("cancel").onclick = () => { $("actionPanel").classList.add("hidden"); resolve(false); };
+  });
+}
+async function handleActions(actions, viaVoice) {
+  if (!actions.length) return;
+  const auto = actions.filter(a => !a.confirm), needYes = actions.filter(a => a.confirm);
+  if (auto.length) await runActions(auto, viaVoice);
+  if (!needYes.length) return;
+  let ok;
+  if (viaVoice && SR) {
+    // Ask out loud, but the on-screen buttons work too.
+    const panel = confirmByPanel(needYes);
+    await speak(`Should I ${needYes.map(a => a.label).join(" and ")}? Say yes or no.`);
+    const spoken = listenOnce({ firstWaitMs: 6000, pauseMs: 1200 }).then(t => /\b(yes|yeah|yep|sure|ok(ay)?|do it|go ahead|haan)\b/i.test(t || "") ? true : (t ? false : null)).catch(() => null);
+    ok = await Promise.race([panel, spoken.then(v => v === null ? panel : v)]);
+    $("actionPanel").classList.add("hidden");
+  } else {
+    ok = await confirmByPanel(needYes);
+  }
+  if (ok) await runActions(needYes, viaVoice); else { addMessage("assistant", "Cancelled."); await speak("Okay, I won't."); }
+}
+
+// ---------------------------------------------------------------- install as an app (PWA)
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", e => {
+  e.preventDefault(); installPrompt = e;
+  const hint = $("installHint"); hint.replaceChildren();
+  const b = document.createElement("button"); b.type = "button"; b.className = "secondary"; b.textContent = "Install Jarvis app";
+  b.onclick = async () => { installPrompt.prompt(); installPrompt = null; hint.replaceChildren(); };
+  hint.append(b);
+});
+if (/iPhone|iPad/i.test(navigator.userAgent) && !navigator.standalone)
+  $("installHint").textContent = "iPhone: tap Share → Add to Home Screen to install Jarvis.";
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
+// ---------------------------------------------------------------- start
+if (!SR) { $("micBtn").title = "Voice input needs Chrome or Safari"; }
+if ("speechSynthesis" in window) speechSynthesis.onvoiceschanged = () => {};
+loadPrefs(); setState("idle"); refreshStatus(); setInterval(refreshStatus, 20000);
+
+// Opened from the "Talk to Jarvis" shortcut or a Google Assistant / Siri shortcut:
+//   /?talk=1    -> start listening right away
+//   /?handsfree=1 -> turn on hands-free mode
+const params = new URLSearchParams(location.search);
+if (params.has("talk")) setTimeout(() => talk(), 400);
+if (params.has("handsfree")) { $("handsFree").checked = true; setTimeout(() => $("handsFree").onchange(), 400); }
