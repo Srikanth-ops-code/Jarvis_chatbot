@@ -1,0 +1,15 @@
+{
+  "wake_mode": "openwakeword",
+  "wake_threshold": 0.5,
+  "whisper_model": "base.en",
+  "language": "en",
+  "provider": "auto",
+  "web_search": "auto",
+  "followup_seconds": 6,
+  "voice_name": "",
+  "speech_rate": 185,
+  "input_device": null,
+  "min_speech_level": 350,
+  "end_silence_seconds": 1.4,
+  "max_answer_tokens": 220
+}
