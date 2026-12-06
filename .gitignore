@@ -1,0 +1,7 @@
+venv/
+__pycache__/
+*.pyc
+backup_original/
+github_upload/
+contacts.json
+.env
