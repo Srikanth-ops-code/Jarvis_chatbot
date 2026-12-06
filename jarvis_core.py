@@ -24,7 +24,11 @@ CLOUD = bool(os.environ.get("JARVIS_CLOUD") or os.environ.get("RENDER"))
 
 # ---------------------------------------------------------------- settings
 LOCAL_MODEL = os.environ.get("JARVIS_LOCAL_MODEL", "qwen3:1.7b")
-GEMINI_MODEL = os.environ.get("JARVIS_GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("JARVIS_GEMINI_MODEL", "gemini-3.5-flash-lite")
+# If Google retires a model, JARVIS automatically tries the next one.
+GEMINI_FALLBACKS = list(dict.fromkeys(
+    [GEMINI_MODEL, "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-flash-lite-latest"]))
+_GEMINI_OK = {"model": None}  # remembers the model that worked last
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
 KEEP_ALIVE = -1  # keep the local model loaded in memory (no reload delay)
 MAX_ACTIONS = 5
@@ -252,12 +256,57 @@ def _user_turn(question, sources):
     return text + "\n\nReturn the required JSON."
 
 
-def _gemini_thinking():
-    # Gemini 2.5 "thinks" before answering by default, which adds seconds.
-    # Turning it off makes Flash/Flash-Lite answer almost instantly.
-    if "pro" in GEMINI_MODEL:
-        return {}
-    return {"thinkingConfig": {"thinkingBudget": 0}}
+def _gemini_config(model, temperature, **extra):
+    """
+    Fastest settings for each Gemini generation.
+    Gemini 2.x: thinking off with thinkingBudget 0.
+    Gemini 3.x: uses thinkingLevel; Flash-Lite already defaults to minimal thinking,
+    and Google recommends leaving temperature at its default.
+    """
+    cfg = dict(extra)
+    if model.startswith("gemini-2"):
+        cfg["temperature"] = temperature
+        if "pro" not in model:
+            cfg["thinkingConfig"] = {"thinkingBudget": 0}
+    elif "lite" not in model:
+        cfg["thinkingConfig"] = {"thinkingLevel": "low" if "pro" in model else "minimal"}
+    return cfg
+
+
+_RETIRED = re.compile(r"no longer available|not found|is not supported|unsupported|deprecated|"
+                      r"does not exist|thinking ?level|thinking_?budget", re.I)
+
+
+def _gemini_error(r):
+    try:
+        d = r.json()
+        d = d[0] if isinstance(d, list) else d
+        return d.get("error", {}).get("message") or f"Gemini request failed ({r.status_code})."
+    except Exception:
+        return f"Gemini request failed ({r.status_code})."
+
+
+def _gemini_request(method, build_body, stream=False, timeout=45):
+    """Calls Gemini, moving on to the next model if the current one is retired. Returns (response, model)."""
+    key = get_gemini_key()
+    if not key:
+        raise RuntimeError("Gemini API key is not configured.")
+    models = ([_GEMINI_OK["model"]] if _GEMINI_OK["model"] else []) + GEMINI_FALLBACKS
+    last = "Gemini request failed."
+    for model in dict.fromkeys(models):
+        suffix = "?alt=sse" if stream else ""
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:{method}{suffix}"
+        r = HTTP.post(url, stream=stream, timeout=timeout,
+                      headers={"Content-Type": "application/json", "x-goog-api-key": key},
+                      json=build_body(model))
+        if r.ok:
+            _GEMINI_OK["model"] = model
+            return r, model
+        last = _gemini_error(r)
+        if r.status_code in (400, 403, 404) and _RETIRED.search(last):
+            continue  # this model is gone or rejects the settings - try the next one
+        raise RuntimeError(last)
+    raise RuntimeError(last)
 
 
 def ask_gemini(question, history, sources, voice=False):
@@ -269,17 +318,12 @@ def ask_gemini(question, history, sources, voice=False):
         contents.append({"role": "model" if m.get("role") == "assistant" else "user",
                          "parts": [{"text": str(m.get("content", ""))[:2500]}]})
     contents.append({"role": "user", "parts": [{"text": _user_turn(question, sources)}]})
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
-    r = HTTP.post(url, headers={"Content-Type": "application/json", "x-goog-api-key": key},
-                      json={"systemInstruction": {"parts": [{"text": _system_prompt(voice)}]},
-                            "contents": contents,
-                            "generationConfig": {"responseMimeType": "application/json",
-                                                 "temperature": 0.25, "maxOutputTokens": 1800,
-                                                 **_gemini_thinking()}},
-                      timeout=45)
+    r, _ = _gemini_request("generateContent", lambda model: {
+        "systemInstruction": {"parts": [{"text": _system_prompt(voice)}]},
+        "contents": contents,
+        "generationConfig": _gemini_config(model, 0.25, responseMimeType="application/json",
+                                           maxOutputTokens=1800)})
     data = r.json()
-    if not r.ok:
-        raise RuntimeError(data.get("error", {}).get("message", f"Gemini request failed ({r.status_code})."))
     text = "\n".join(p.get("text", "") for p in
                      data.get("candidates", [{}])[0].get("content", {}).get("parts", []))
     return extract_json(text)
@@ -858,20 +902,41 @@ def quick_command(text):
     if re.search(r"\b(what('?s| is) (the |today'?s )?date|what day is (it|today)|today'?s date|which day is today)\b", low):
         return {"say": "Today is " + now.strftime("%A, %d %B %Y").replace(" 0", " ") + ".", "actions": []}
     # "play X", "play X on youtube", "open youtube and play X", "can you play X song", "youtube X"
-    m = (re.match(r"^(?:can you |could you |will you )?(?:open |go to )?(?:youtube|you tube)\s+(?:and\s+)?(?:play|search for|search)?\s*(.+)$", low)
-         or re.match(r"^(?:can you |could you |will you |i want to |i wanna |let'?s )?(?:play|put on|listen to|watch)\s+(?:me\s+)?(.+)$", low))
-    if m and m.group(1).strip():
+    m = (re.match(r"^(?:can you |could you |will you )?(?:open |go to )?(?:youtube|you tube)\s+(?:and\s+)?(?:play|search for|search)\s+(.+)$", low)
+         or re.match(r"^(?:can you |could you |will you )?(?:youtube|you tube)\s+(?!app\b|application\b|open\b|kholo\b|chalao\b)(.+)$", low)
+         or re.match(r"^(?:can you |could you |will you |i want to |i wanna |let'?s )?(?:play|put on|listen to|watch)\s+(?:me\s+)?(.+)$", low)
+         # Hinglish: "kesariya gaana chalao", "arijit ke songs bajao", "kesariya play karo"
+         or re.match(r"^(.+?)\s+(?:wala\s+)?(?:song|songs|gaana|gana|gaane|video)?\s*(?:chalao|bajao|lagao|play karo|play kar do|sunao)$", low))
+    if m and m.group(1).strip() and m.group(1).strip() not in ("app", "application", "music", "song", "songs"):
         q = re.sub(r"\s+(?:on|in|from)\s+(?:you\s?tube|yt)$", "", m.group(1).strip()).strip()
         if re.search(r"\s+(?:on|in)\s+spotify$", q):
             q = re.sub(r"\s+(?:on|in)\s+spotify$", "", q)
             return {"say": f"Opening {q} on Spotify.", "actions": [{"type": "open_website", "args": {
                 "site": "https://open.spotify.com/search/" + urllib.parse.quote(q)}}]}
+        q = re.sub(r"\s+(?:ke|ka|ki)(?:\s+(?:songs?|gaane|gaana|gana))?$", " songs", q)  # "arijit ke songs" -> "arijit songs"
         if q:
             return {"say": f"Playing {q}.", "actions": [{"type": "play_youtube", "args": {"query": q}}]}
     # "open X" - a laptop app, a known site, a web address, or any other website
-    m = re.match(r"^(?:can you |could you )?(open|launch|start|go to|visit)\s+(?:the\s+|my\s+)?(.+?)(?:\s+app(?:lication)?)?$", low)
+    m = (re.match(r"^(?:can you |could you )?(open|launch|start|go to|visit)\s+(?:the\s+|my\s+)?(.+?)(?:\s+app(?:lication)?)?$", low)
+         # "whatsapp open", "whatsapp kholo", "youtube khol do", "camera start karo"
+         or re.match(r"^(?:the\s+|my\s+)?(?P<n>[\w .]+?)(?:\s+app(?:lication)?)?\s+(open karo|open kar do|open|kholo|khol do|khol|start karo|start|chalu karo|launch)$", low))
+    if m and m.re.pattern.startswith("^(?:the"):
+        n = m.group("n").strip()
+        known = _is_app_name(n) or (platform.system() == "Windows" and find_app(n))
+        m = re.match(r"^(open)\s+(.+)$", "open " + n) if known else None  # only real app names
+    if not m and _is_app_name(low):
+        m = re.match(r"^(open)\s+(.+)$", "open " + re.sub(r"\s+app(?:lication)?$", "", low))  # just "whatsapp"
     if m:
         verb, name = m.group(1), m.group(2).strip()
+        if verb in ("start", "launch") and not (_is_app_name(name) or (platform.system() == "Windows" and find_app(name))):
+            return None  # "start the match" is not an app
+        # "open whatsapp and youtube" -> open both
+        parts = [x.strip() for x in re.split(r"\s+and\s+|\s*,\s*", name) if x.strip()]
+        if len(parts) > 1 and all(_is_app_name(x) for x in parts):
+            acts = []
+            for x in parts:
+                acts += quick_command("open " + x)["actions"]
+            return {"say": "Opening " + " and ".join(parts) + ".", "actions": acts}
         if re.search(r"\b(file|folder|note|document|desktop|downloads|documents)\b", name):
             return None  # file work -> planner
         wants_site = verb in ("go to", "visit") or bool(re.search(r"\b(website|site)$", name)) \
@@ -928,7 +993,8 @@ def _quick_control(text):
                 "actions": [{"type": "write_document", "args": {"app": app, "text": body, "compose": compose}}]}
     # Search inside a website: "search iphone on amazon", "search amazon for iphone", "find shoes on flipkart"
     m = (re.match(r"^(?:search|find|look for|look up)\s+(?:for\s+)?(?P<q>.+?)\s+(?:on|in)\s+(?P<s>[\w .]+?)$", orig, re.I)
-         or re.match(r"^(?:search|open)\s+(?P<s>[\w .]+?)\s+(?:and\s+search\s+)?for\s+(?P<q>.+)$", orig, re.I)
+         or re.match(r"^(?:search|open)\s+(?P<s>[\w .]+?)\s+(?:and\s+search\s+for|and\s+look\s+for)\s+(?P<q>.+)$", orig, re.I)
+         or re.match(r"^search\s+(?P<s>[\w .]+?)\s+for\s+(?P<q>.+)$", orig, re.I)
          or re.match(r"^(?:open|go to)\s+(?P<s>[\w .]+?)\s+and\s+(?:search|look)\s+(?:for\s+)?(?P<q>.+)$", orig, re.I))
     if m:
         site = re.sub(r"^(the)\s+|(\.com|\.in)$|\s+(website|site|app)$", "", m.group("s").lower().strip()).strip()
@@ -949,6 +1015,12 @@ def _quick_control(text):
         if keys in _dc.ALLOWED_KEYS:
             return {"say": "Done.", "actions": [{"type": "press_key", "args": {"keys": keys}}]}
     return None
+
+
+def _is_app_name(text):
+    """True for a bare app or site name like 'whatsapp' or 'youtube'."""
+    t = re.sub(r"\s+app(?:lication)?$", "", str(text).lower().strip(" .!?"))
+    return bool(t) and (t in KNOWN_SITES or t in APP_COMMANDS or t in APP_ALIASES or t in ANDROID_APPS)
 
 
 def needs_plan(text):
@@ -1020,23 +1092,14 @@ def _stream_ollama(question, history, sources, max_tokens, voice=True):
 
 
 def _stream_gemini(question, history, sources, max_tokens, voice=True, google_search=False):
-    key = get_gemini_key()
     contents = [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
                 for m in _fast_messages(question, history, sources)]
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:streamGenerateContent?alt=sse"
-    r = HTTP.post(url, stream=True, timeout=(5, 60),
-                  headers={"Content-Type": "application/json", "x-goog-api-key": key},
-                  json={"systemInstruction": {"parts": [{"text": _fast_system(voice)}]},
-                        "contents": contents,
-                        **({"tools": [{"google_search": {}}]} if google_search else {}),
-                        "generationConfig": {"temperature": 0.4, "maxOutputTokens": max_tokens,
-                                             **_gemini_thinking()}})
-    if not r.ok:
-        try:
-            msg = r.json()[0]["error"]["message"] if isinstance(r.json(), list) else r.json()["error"]["message"]
-        except Exception:
-            msg = f"Gemini request failed ({r.status_code})."
-        raise RuntimeError(msg)
+    r, _ = _gemini_request("streamGenerateContent", lambda model: {
+        "systemInstruction": {"parts": [{"text": _fast_system(voice)}]},
+        "contents": contents,
+        **({"tools": [{"google_search": {}}]} if google_search else {}),
+        "generationConfig": _gemini_config(model, 0.4, maxOutputTokens=max_tokens)},
+        stream=True, timeout=(5, 60))
     for line in r.iter_lines(decode_unicode=True):
         if not line or not line.startswith("data:"):
             continue
