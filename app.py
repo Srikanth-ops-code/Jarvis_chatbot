@@ -169,12 +169,15 @@ def stream():
             # 1) Instant commands (time, date, open X, play X, search X) - no AI.
             quick = core.quick_command(question)
             if quick:
-                yield line({"type": "text", "text": quick["say"]})
                 now = [a for a in quick["actions"] if not core.needs_confirmation(a)]
                 later = [{**a, "confirm": True, "label": core.describe_action(a)}
                          for a in quick["actions"] if core.needs_confirmation(a)]
+                results = core.run_actions(now, client=client)
+                # Don't say "Opening X" when X can't be opened - the result explains why instead.
+                if not results or later or any(r.get("ok") for r in results):
+                    yield line({"type": "text", "text": quick["say"]})
                 yield line({"type": "done", "provider": "Instant", "sources": [],
-                            "results": core.run_actions(now, client=client), "actions": later})
+                            "results": results, "actions": later})
                 return
             # 2) File/app tasks need the full planner.
             if core.needs_plan(question):

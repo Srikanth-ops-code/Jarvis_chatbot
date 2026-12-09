@@ -73,10 +73,16 @@ async function refreshStatus() {
     isLaptop = !!d.isLaptop;
     if (d.cloud) document.querySelector("footer").textContent = "JARVIS cloud · links and apps open on this device.";
     $("keyRow").classList.toggle("hidden", !isLaptop);
+    if (d.cloud) {
+      // Online version: there is no Ollama here (it only runs on the laptop).
+      $("statusDot").className = d.geminiConfigured ? "good" : "bad";
+      $("statusText").textContent = d.geminiConfigured ? "Online · Gemini ready" : "Online · Gemini key missing";
+      return;
+    }
     const good = d.local.running || d.geminiConfigured;
     $("statusDot").className = good ? "good" : "bad";
     $("statusText").textContent =
-      `Ollama: ${d.local.running ? (d.local.modelInstalled ? "ready" : "model missing") : "offline"} · ` +
+      `Laptop · Ollama: ${d.local.running ? (d.local.modelInstalled ? "ready" : "model missing") : "off"} · ` +
       `Gemini: ${d.geminiConfigured ? "on" : "off"}`;
   } catch (e) { if (e.message !== "PIN required") $("statusText").textContent = "Server unavailable"; }
 }
@@ -284,8 +290,10 @@ function takeSentences(buf, first) {
   return [out, buf];
 }
 
+let lastQuestion = "";
 async function ask(q, viaVoice = false) {
   if (busy) return;
+  lastQuestion = q; hideOpenBar();
   busy = true; stopWake(false);
   if ("speechSynthesis" in window) speechSynthesis.cancel();
   addMessage("user", q); history.push({ role: "user", content: q });
@@ -349,23 +357,85 @@ $("chatForm").onsubmit = e => {
 };
 
 // ---------------------------------------------------------------- actions
-// On the phone, websites and YouTube open right here (in the app if installed, e.g. YouTube).
-function openOnDevice(url, androidApp) {
-  if (androidApp && IS_ANDROID) {
-    // Launch the installed Android app; if it isn't installed, Chrome opens the link instead.
-    location.href = "intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;" +
-      `package=${androidApp};S.browser_fallback_url=${encodeURIComponent(url)};end`;
+// ---- Opening apps on the phone / in the browser
+// Browsers only open another app straight after a tap. A voice command finishes too late for that,
+// so JARVIS tries once if you tapped very recently and always shows a big "Tap to open" button.
+const IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+let lastGesture = 0;
+["pointerdown", "keydown", "touchstart"].forEach(ev => addEventListener(ev, () => { lastGesture = Date.now(); }, true));
+
+function targetHref(t) {
+  if (IS_ANDROID) return t.android || t.scheme || t.url;
+  if (IS_IOS) return t.scheme || t.url;
+  // Laptop browser: real web pages, except e-mail / WhatsApp Desktop links.
+  if (t.scheme && /^(mailto:|whatsapp:)/.test(t.scheme) && !t.url) return t.scheme;
+  return t.url || t.scheme;
+}
+function openTarget(t) {
+  if (t.device) return pickMedia(t.device);
+  const href = targetHref(t);
+  if (!href) return;
+  if (/^https?:/.test(href) && !IS_ANDROID && !IS_IOS) {
+    const w = window.open(href, "_blank");
+    if (w) { try { w.opener = null; } catch {} }
     return;
   }
-  const w = window.open(url, "_blank");
-  if (w) { try { w.opener = null; } catch {} } else location.href = url;  // pop-up blocked after a voice command: open in this tab instead
+  location.href = href;  // app link / intent / mailto: / tel: - the phone hands it to the app
 }
-function openButton(url, androidApp, label) {
-  // Backup: some phones only allow opening apps after a tap.
-  const el = addMessage("assistant", label || "Opening…");
-  const b = document.createElement("button"); b.type = "button"; b.className = "secondary copy-btn";
-  b.textContent = "Open ↗"; b.onclick = () => openOnDevice(url, androidApp); el.append(b);
+function showOpenBar(t) {
+  // Big button: one tap always works, even when the browser blocked the automatic open.
+  let bar = $("openBar");
+  if (!bar) { bar = document.createElement("div"); bar.id = "openBar"; document.body.append(bar); }
+  bar.replaceChildren();
+  const href = t.device ? null : targetHref(t);
+  const btn = document.createElement(href ? "a" : "button");
+  btn.className = "open-bar-btn";
+  btn.textContent = `Tap to open ${t.label || "it"} ↗`;
+  if (href) {
+    btn.href = href;
+    if (/^https?:/.test(href) && !IS_ANDROID && !IS_IOS) { btn.target = "_blank"; btn.rel = "noopener"; }
+  } else {
+    btn.type = "button";
+  }
+  btn.addEventListener("click", e => { if (!href) { e.preventDefault(); openTarget(t); } setTimeout(hideOpenBar, 300); });
+  const close = document.createElement("button"); close.type = "button"; close.className = "open-bar-close";
+  close.textContent = "✕"; close.setAttribute("aria-label", "Close"); close.onclick = hideOpenBar;
+  bar.append(btn, close); bar.classList.add("show");
+  clearTimeout(showOpenBar.timer); showOpenBar.timer = setTimeout(hideOpenBar, 25000);
 }
+function hideOpenBar() { const b = $("openBar"); if (b) b.classList.remove("show"); }
+
+// Camera and Gallery: the page asks the phone itself (no app link needed).
+function pickMedia(kind) {
+  const input = document.createElement("input");
+  input.type = "file"; input.accept = kind === "camera" ? "image/*" : "image/*,video/*";
+  if (kind === "camera") input.capture = "environment"; else input.multiple = true;
+  input.onchange = () => {
+    const files = [...(input.files || [])].slice(0, 6);
+    if (!files.length) return;
+    const el = addMessage("assistant", kind === "camera" ? "Here's your photo:" : `You picked ${files.length} item(s):`);
+    const box = document.createElement("div"); box.className = "media-row";
+    files.forEach(f => {
+      const url = URL.createObjectURL(f);
+      const m = document.createElement(f.type.startsWith("video") ? "video" : "img");
+      m.src = url; if (m.tagName === "VIDEO") m.controls = true; box.append(m);
+    });
+    el.append(box);
+  };
+  input.click();
+}
+
+// Laptop-only command typed into the online version on a laptop: run it in Laptop JARVIS.
+function laptopHandoff(question, el) {
+  if (IS_ANDROID || IS_IOS) return;
+  const a = document.createElement("a"); a.className = "secondary copy-btn handoff";
+  a.href = "http://127.0.0.1:5000/?ask=" + encodeURIComponent(question || "");
+  a.target = "_blank"; a.rel = "noopener"; a.textContent = "Do it on Laptop JARVIS ↗";
+  const hint = document.createElement("small"); hint.className = "meta";
+  hint.textContent = "Laptop JARVIS must be running (python app.py).";
+  el.append(a, hint);
+}
+
 // Cloud version: documents can't be typed for you, so the text is copied for pasting.
 async function copyForPaste(text) {
   let copied = false;
@@ -380,13 +450,17 @@ async function showResults(results, viaVoice = false) {
   const next = [];
   for (const x of results || []) {
     if (x.copy_text) { await copyForPaste(x.copy_text); addMessage("assistant", x.result); await speak(x.result); }
-    if (x.open_url) {
-      if (!isLaptop) openButton(x.open_url, x.android_app, x.type === "whatsapp_message" ? x.result : x.result.replace(/^Opening /, "Opening: "));
-      openOnDevice(x.open_url, x.android_app);
+    if (x.open || (x.open_url && !x.copy_text)) {
+      const t = x.open || { url: x.open_url, label: "link" };
+      if (x.type === "whatsapp_message") addMessage("assistant", x.result);
+      showOpenBar(t);
+      if (Date.now() - lastGesture < 4500 && !t.device) openTarget(t);   // still allowed - open right away
       continue;
     }
-    if (x.copy_text) continue;
-    addMessage("assistant", (x.ok ? "✓ " : "✕ ") + x.result);
+    if (x.copy_text) { if (x.open_url) showOpenBar({ url: x.open_url, label: "Google Docs" }); continue; }
+    if (x.soft) { addMessage("assistant", x.result); await speak(x.result); continue; }
+    const msgEl = addMessage("assistant", (x.ok ? "✓ " : "✕ ") + x.result);
+    if (x.laptop_only) laptopHandoff(lastQuestion, msgEl);
     if (!x.ok) await speak("I couldn't do that. " + x.result);
     if (x.confirm_next) next.push(x.confirm_next);   // e.g. "Send 'hi' to Ravi?"
   }
@@ -453,5 +527,8 @@ loadPrefs(); setState("idle"); refreshStatus(); setInterval(refreshStatus, 20000
 //   /?handsfree=1 -> turn on hands-free mode
 const params = new URLSearchParams(location.search);
 if (params.has("talk")) setTimeout(() => talk(), 400);
+if (params.get("ask")) {
+  const q = params.get("ask"); history.replaceState(null, "", location.pathname);
+  setTimeout(() => ask(q, false), 600);
+}
 if (params.has("handsfree")) { $("handsFree").checked = true; setTimeout(() => $("handsFree").onchange(), 400); }
-

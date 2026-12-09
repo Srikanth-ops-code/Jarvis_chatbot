@@ -449,6 +449,8 @@ KNOWN_SITES = {
     "google translate": "https://translate.google.com", "calendar": "https://calendar.google.com",
     "cricbuzz": "https://www.cricbuzz.com", "paytm": "https://paytm.com", "phonepe": "https://www.phonepe.com",
     "youtube music": "https://music.youtube.com", "yt music": "https://music.youtube.com",
+    "email": "https://mail.google.com", "e-mail": "https://mail.google.com", "photos": "https://photos.google.com",
+    "google photos": "https://photos.google.com", "google calendar": "https://calendar.google.com",
 }
 _DOMAIN = re.compile(r"^(https?://)?([a-z0-9-]+\.)+[a-z]{2,}(/\S*)?$", re.I)
 
@@ -752,6 +754,141 @@ ANDROID_APPS = {
 }
 
 
+# How a phone browser can open each app. Chrome only opens apps through links the app has
+# registered (app links / URL schemes), so each entry says which link to use:
+#   pkg + web : Android opens the app for that web link (falls back to the website)
+#   scheme    : the app's own link, e.g. whatsapp://, mailto:, tel:
+#   device    : JARVIS opens the phone's camera / photo picker itself
+#   none      : no web page is allowed to open it; `tip` says what to do instead
+PHONE_APPS = {
+    "whatsapp": {"label": "WhatsApp", "scheme": "whatsapp://send", "web": "https://wa.me/"},
+    "youtube": {"label": "YouTube", "pkg": "com.google.android.youtube", "web": "https://www.youtube.com/"},
+    "youtube music": {"label": "YouTube Music", "pkg": "com.google.android.apps.youtube.music", "web": "https://music.youtube.com/"},
+    "instagram": {"label": "Instagram", "pkg": "com.instagram.android", "web": "https://www.instagram.com/"},
+    "facebook": {"label": "Facebook", "pkg": "com.facebook.katana", "web": "https://www.facebook.com/"},
+    "spotify": {"label": "Spotify", "pkg": "com.spotify.music", "web": "https://open.spotify.com/"},
+    "telegram": {"label": "Telegram", "pkg": "org.telegram.messenger", "web": "https://t.me/"},
+    "x": {"label": "X", "pkg": "com.twitter.android", "web": "https://x.com/"},
+    "linkedin": {"label": "LinkedIn", "pkg": "com.linkedin.android", "web": "https://www.linkedin.com/"},
+    "snapchat": {"label": "Snapchat", "pkg": "com.snapchat.android", "web": "https://www.snapchat.com/"},
+    "netflix": {"label": "Netflix", "pkg": "com.netflix.mediaclient", "web": "https://www.netflix.com/"},
+    "hotstar": {"label": "JioHotstar", "pkg": "in.startv.hotstar", "web": "https://www.hotstar.com/"},
+    "prime video": {"label": "Prime Video", "pkg": "com.amazon.avod.thirdpartyclient", "web": "https://www.primevideo.com/"},
+    "amazon": {"label": "Amazon", "pkg": "in.amazon.mShop.android.shopping", "web": "https://www.amazon.in/"},
+    "flipkart": {"label": "Flipkart", "pkg": "com.flipkart.android", "web": "https://www.flipkart.com/"},
+    "myntra": {"label": "Myntra", "pkg": "com.myntra.android", "web": "https://www.myntra.com/"},
+    "zomato": {"label": "Zomato", "pkg": "com.application.zomato", "web": "https://www.zomato.com/"},
+    "swiggy": {"label": "Swiggy", "pkg": "in.swiggy.android", "web": "https://www.swiggy.com/"},
+    "maps": {"label": "Google Maps", "pkg": "com.google.android.apps.maps", "web": "https://maps.google.com/"},
+    "gmail": {"label": "Gmail", "pkg": "com.google.android.gm", "web": "https://mail.google.com/"},
+    "email": {"label": "Email", "scheme": "mailto:", "web": "https://mail.google.com/"},
+    "calendar": {"label": "Calendar", "pkg": "com.google.android.calendar", "web": "https://calendar.google.com/"},
+    "drive": {"label": "Google Drive", "pkg": "com.google.android.apps.docs", "web": "https://drive.google.com/"},
+    "docs": {"label": "Google Docs", "pkg": "com.google.android.apps.docs.editors.docs", "web": "https://docs.google.com/"},
+    "photos": {"label": "Google Photos", "pkg": "com.google.android.apps.photos", "web": "https://photos.google.com/"},
+    "chatgpt": {"label": "ChatGPT", "pkg": "com.openai.chatgpt", "web": "https://chatgpt.com/"},
+    "gemini": {"label": "Gemini", "pkg": "com.google.android.apps.bard", "web": "https://gemini.google.com/"},
+    "google": {"label": "Google", "pkg": "com.google.android.googlequicksearchbox", "web": "https://www.google.com/"},
+    "chrome": {"label": "Chrome", "web": "https://www.google.com/"},
+    "play store": {"label": "Play Store", "scheme": "market://search?q=", "web": "https://play.google.com/store"},
+    "phone": {"label": "Phone", "scheme": "tel:"},
+    "messages": {"label": "Messages", "scheme": "sms:"},
+    "camera": {"label": "Camera", "device": "camera"},
+    "gallery": {"label": "Gallery", "device": "gallery"},
+    "phonepe": {"label": "PhonePe", "scheme": "phonepe://", "web": "https://www.phonepe.com/"},
+    "paytm": {"label": "Paytm", "scheme": "paytmmp://", "web": "https://paytm.com/"},
+    "gpay": {"label": "Google Pay", "scheme": "tez://upi/", "web": "https://pay.google.com/"},
+    "calculator": {"label": "Calculator", "none": True,
+                   "tip": "Phones don't let web apps open the calculator, but I can do it. Ask me, like: what is 25 times 4."},
+    "clock": {"label": "Clock", "none": True, "tip": "Phones don't let web apps open the clock. Say 'Hi Bixby, set an alarm' instead."},
+    "settings": {"label": "Settings", "none": True, "tip": "Phones don't let web apps open Settings. Swipe down and tap the gear icon."},
+    "files": {"label": "My Files", "none": True, "tip": "Phones don't let web apps open My Files. Open it from your app drawer."},
+    "notes": {"label": "Samsung Notes", "none": True, "tip": "Phones don't let web apps open Samsung Notes. Say 'open google docs and write ...' instead."},
+    "contacts": {"label": "Contacts", "none": True, "tip": "Phones don't let web apps open Contacts. Say 'open phone' to open the dialer."},
+}
+PHONE_ALIASES = {
+    "whats app": "whatsapp", "you tube": "youtube", "yt music": "youtube music", "insta": "instagram",
+    "fb": "facebook", "twitter": "x", "jiohotstar": "hotstar", "disney hotstar": "hotstar",
+    "google maps": "maps", "map": "maps", "mail": "email", "e-mail": "email", "emails": "email",
+    "my email": "email", "inbox": "gmail", "google mail": "gmail", "google calendar": "calendar",
+    "samsung calendar": "calendar", "google drive": "drive", "google docs": "docs", "google photos": "photos",
+    "chat gpt": "chatgpt", "google gemini": "gemini", "playstore": "play store", "google play": "play store",
+    "dialer": "phone", "dial pad": "phone", "dialpad": "phone", "call": "phone", "phone app": "phone",
+    "sms": "messages", "message": "messages", "text messages": "messages",
+    "photos and videos": "gallery", "gallery app": "gallery", "pictures": "gallery", "my photos": "gallery",
+    "galary": "gallery", "gallary": "gallery", "camara": "camera", "selfie camera": "camera",
+    "calculation": "calculator", "calc": "calculator", "calculater": "calculator", "alarm": "clock",
+    "alarms": "clock", "timer": "clock", "my files": "files", "file manager": "files", "samsung notes": "notes",
+    "google pay": "gpay", "g pay": "gpay", "phone pe": "phonepe",
+    "explorer": "files", "file explorer": "files", "calculator app": "calculator",
+}
+
+
+def phone_app_key(name):
+    n = re.sub(r"\s+(app|application)$", "", str(name or "").strip().lower())
+    n = re.sub(r"^(the|my)\s+", "", n)
+    n = PHONE_ALIASES.get(n, n)
+    return n if n in PHONE_APPS else None
+
+
+def _android_link(pkg, url):
+    """Opens `url` inside the app `pkg` if installed; otherwise Chrome opens the website."""
+    u = urlparse(url)
+    target = (u.netloc + (u.path or "/") + (("?" + u.query) if u.query else ""))
+    return (f"intent://{target}#Intent;scheme={u.scheme or 'https'};package={pkg};"
+            f"S.browser_fallback_url={urllib.parse.quote(url, safe='')};end")
+
+
+def device_open(action):
+    """
+    How the phone/browser should carry out an action itself.
+    Returns {"label", "url"?, "android"?, "scheme"?, "device"?} or {"tip"} or None.
+    """
+    kind, args = action.get("type"), action.get("args") or {}
+    if kind in ("open_app", "open_website"):
+        name = str(args.get("app") or args.get("site") or "")
+        key = phone_app_key(name)
+        if key:
+            spec = PHONE_APPS[key]
+            if spec.get("none"):
+                return {"label": spec["label"], "tip": spec["tip"]}
+            if spec.get("device"):
+                return {"label": spec["label"], "device": spec["device"]}
+            out = {"label": spec["label"], "url": spec.get("web")}
+            if spec.get("scheme"):
+                out["scheme"] = spec["scheme"]
+            if spec.get("pkg") and spec.get("web"):
+                out["android"] = _android_link(spec["pkg"], spec["web"])
+            return out
+        if kind == "open_app" and (not CLOUD or name.strip().lower() in APP_COMMANDS
+                                   or name.strip().lower() in APP_ALIASES):
+            return None  # a laptop app (VS Code, Word, Notepad...) - needs Laptop JARVIS
+        url = KNOWN_SITES.get(name.strip().lower()) or resolve_website(name)
+        return {"label": name.strip().title() or "website", "url": url}
+    if kind == "play_youtube":
+        url = youtube_url(str(args.get("query", "")))
+        return {"label": "YouTube", "url": url,
+                "android": _android_link("com.google.android.youtube", url)}
+    if kind == "browser_search":
+        return {"label": "Google", "url": "https://www.google.com/search?q=" +
+                urllib.parse.quote(str(args.get("query", ""))[:400])}
+    if kind == "site_search":
+        url = site_search_url(args.get("site", ""), args.get("query", ""))
+        key = phone_app_key(args.get("site", ""))
+        spec = PHONE_APPS.get(key) if key else None
+        out = {"label": spec["label"] if spec else str(args.get("site", "")).title(), "url": url}
+        if spec and spec.get("pkg"):
+            out["android"] = _android_link(spec["pkg"], url)
+        return out
+    if kind == "whatsapp_message":
+        contact, message = args.get("contact", ""), str(args.get("message", ""))
+        number = dc.contact_number(contact)
+        q = urllib.parse.quote(message)
+        return {"label": "WhatsApp", "url": dc.whatsapp_phone_link(contact, message),
+                "scheme": f"whatsapp://send?phone={number}&text={q}" if number else f"whatsapp://send?text={q}"}
+    return None
+
+
 def phone_app_package(action):
     if action.get("type") not in ("open_app", "open_website"):
         return None
@@ -799,8 +936,8 @@ def _cloud_only(act):
                 "result": "I copied the text. Paste it into the document (long-press > Paste)."}
     if kind == "web_research":
         return {"ok": True, "type": kind, "result": execute_action(act)}
-    return {"ok": False, "type": kind,
-            "result": "That only works with JARVIS running on your laptop."}
+    return {"ok": False, "type": kind, "laptop_only": True,
+            "result": "That needs Laptop JARVIS (it controls the laptop's apps and keyboard)."}
 
 
 def run_actions(actions, client="laptop"):
@@ -817,15 +954,15 @@ def run_actions(actions, client="laptop"):
                 raise ValueError("That action is not allowed.")
             act = checked[0]
             if client == "phone":
-                url = phone_url(act)
-                if url:
-                    msg = ("WhatsApp is open with your message - tap Send." if act["type"] == "whatsapp_message"
-                           else f"Opening {url}")
-                    item = {"ok": True, "type": act["type"], "result": msg, "open_url": url}
-                    pkg = phone_app_package(act)
-                    if pkg:
-                        item["android_app"] = pkg  # the page launches the installed app, link as fallback
-                    results.append(item)
+                target = device_open(act)
+                if target and target.get("tip"):
+                    results.append({"ok": False, "type": act["type"], "result": target["tip"], "soft": True})
+                    continue
+                if target:
+                    msg = ("WhatsApp opens with your message - tap Send." if act["type"] == "whatsapp_message"
+                           else f"Opening {target['label']}.")
+                    results.append({"ok": True, "type": act["type"], "result": msg, "open": target,
+                                    "open_url": target.get("url")})
                     continue
                 if CLOUD:
                     results.append(_cloud_only(act))
@@ -897,6 +1034,9 @@ def quick_command(text):
     special = _quick_control(text)
     if special:
         return special
+    math = _quick_math(low)
+    if math:
+        return math
     if re.search(r"\b(what('?s| is) the time|what time is it|time now|current time|tell me the time)\b", low):
         return {"say": "It's " + now.strftime("%I:%M %p").lstrip("0") + ".", "actions": []}
     if re.search(r"\b(what('?s| is) (the |today'?s )?date|what day is (it|today)|today'?s date|which day is today)\b", low):
@@ -1017,10 +1157,61 @@ def _quick_control(text):
     return None
 
 
+_MATH_WORDS = [(r"\bmultiplied by\b|\btimes\b|\binto\b|×|\bx\b", "*"), (r"\bdivided by\b|\bby\b|÷", "/"),
+               (r"\bplus\b|\badd\b", "+"), (r"\bminus\b|\bless\b", "-"), (r"\bto the power of\b|\bpower\b|\^", "**"),
+               (r"\bsquared\b", "**2"), (r"\bcubed\b", "**3"), (r",", "")]
+
+
+def _safe_eval(expr):
+    import ast, operator as op
+    ops = {ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul, ast.Div: op.truediv, ast.Pow: op.pow,
+           ast.Mod: op.mod, ast.USub: op.neg, ast.UAdd: op.pos, ast.FloorDiv: op.floordiv}
+
+    def ev(n):
+        if isinstance(n, ast.Expression):
+            return ev(n.body)
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+            return n.value
+        if isinstance(n, ast.BinOp) and type(n.op) in ops:
+            a, b = ev(n.left), ev(n.right)
+            if isinstance(n.op, ast.Pow) and (abs(b) > 100 or abs(a) > 1e6):
+                raise ValueError("too big")
+            return ops[type(n.op)](a, b)
+        if isinstance(n, ast.UnaryOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.operand))
+        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "sqrt" and len(n.args) == 1:
+            return ev(n.args[0]) ** 0.5
+        raise ValueError("not math")
+    return ev(ast.parse(expr, mode="eval"))
+
+
+def _quick_math(low):
+    """'what is 25 times 4', 'calculate 15% of 2000', '12.5 * 8', 'square root of 144' - answered instantly."""
+    m = re.match(r"^(?:what(?:'s| is)|calculate|compute|how much is|solve|tell me)?\s*(.+?)\s*(?:=|equals)?\s*\??$", low)
+    if not m:
+        return None
+    e = m.group(1)
+    e = re.sub(r"(\d+(?:\.\d+)?)\s*(?:%|percent)\s*of\s*(\d+(?:\.\d+)?)", r"(\1/100*\2)", e)
+    e = re.sub(r"square root of\s*(\d+(?:\.\d+)?)", r"sqrt(\1)", e)
+    for pat, rep_ in _MATH_WORDS:
+        e = re.sub(pat, rep_, e)
+    e = e.replace("%", "/100").strip()
+    if not re.fullmatch(r"[\d\s.+\-*/()sqrt]+", e) or not re.search(r"\d\s*[-+*/]|sqrt", e):
+        return None
+    try:
+        v = _safe_eval(e)
+    except Exception:
+        return None
+    if isinstance(v, float):
+        v = int(v) if v.is_integer() else round(v, 6)
+    return {"say": f"That's {v:,}." if isinstance(v, int) else f"That's {v}.", "actions": []}
+
+
 def _is_app_name(text):
     """True for a bare app or site name like 'whatsapp' or 'youtube'."""
     t = re.sub(r"\s+app(?:lication)?$", "", str(text).lower().strip(" .!?"))
-    return bool(t) and (t in KNOWN_SITES or t in APP_COMMANDS or t in APP_ALIASES or t in ANDROID_APPS)
+    return bool(t) and (t in KNOWN_SITES or t in APP_COMMANDS or t in APP_ALIASES or t in ANDROID_APPS
+                        or phone_app_key(t) is not None)
 
 
 def needs_plan(text):
