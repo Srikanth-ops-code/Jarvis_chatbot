@@ -54,6 +54,8 @@ Allowed action types and arguments:
 - whatsapp_message: {"contact":"name","message":"exact text"}  (types the message in WhatsApp; the app asks the user before sending)
 - phone_call: {"contact":"name"}                (calls a contact from the phone; the app asks first)
 - sms_message: {"contact":"name","message":"exact text"}  (sends an SMS from the phone; the app asks first)
+- set_alarm: {"hour":0-23,"minute":0-59,"label":"optional"}   (sets an alarm in the phone's Clock app)
+- set_timer: {"seconds":number,"label":"optional"}           (starts a timer in the phone's Clock app)
 - write_document: {"app":"notepad|word|google docs","text":"text to type","compose":false}  (compose=true: write the text from the user's description)
 - type_text: {"text":"text"}                    (types into the window that is in front)
 - press_key: {"keys":"enter|ctrl+s|..."}
@@ -95,7 +97,7 @@ TEXT_EXTENSIONS = {".txt", ".md", ".json", ".csv", ".js", ".html", ".css", ".py"
 ALL_ACTIONS = {"open_app", "open_website", "browser_search", "play_youtube", "web_research",
                "create_folder", "create_text_file", "list_files", "read_text_file",
                "site_search", "whatsapp_message", "whatsapp_send", "write_document", "type_text", "press_key",
-               "phone_call", "sms_message"}
+               "phone_call", "sms_message", "set_alarm", "set_timer"}
 # Actions that only read or open allowlisted things run straight away.
 # Actions that write to disk always need a "yes" first.
 # Set JARVIS_CONFIRM_ALL=1 to require confirmation for every action.
@@ -620,6 +622,8 @@ def describe_action(action):
         "whatsapp_message": f"message {a.get('contact', '')} on WhatsApp",
         "whatsapp_send": f"send \"{a.get('message', '')}\" to {a.get('contact', '')}",
         "phone_call": f"call {a.get('contact', '')}",
+        "set_alarm": f"set an alarm for {_clock(a.get('hour', 0), a.get('minute', 0))}",
+        "set_timer": f"start a timer for {_duration(a.get('seconds', 0))}",
         "sms_message": f"text {a.get('contact', '')}",
         "write_document": f"write that in {a.get('app') or 'a document'}",
         "type_text": "type that",
@@ -670,6 +674,8 @@ def execute_action(action):
         return dc.whatsapp_send()
     if kind in ("phone_call", "sms_message"):
         raise ValueError("Calls and SMS work in the JARVIS app on your phone.")
+    if kind in ("set_alarm", "set_timer"):
+        raise ValueError("Alarms and timers work in the JARVIS app on your phone.")
     if kind == "write_document":
         text = str(args.get("text", "")).strip()
         if not text:
@@ -905,6 +911,18 @@ def device_open(action):
                 # The JARVIS Android app finds the contact on the phone, asks, then sends.
                 "native": {"kind": "whatsapp", "contact": contact, "message": message,
                            "split": args.get("split", ""), "number": number or ""}}
+    if kind in ("set_alarm", "set_timer"):
+        tip = ("Alarms and timers need the JARVIS app on your phone - a web page can't set them. "
+               "Or say 'Hi Bixby, set an alarm'.")
+        if kind == "set_alarm":
+            h, m = int(args.get("hour", 0)) % 24, int(args.get("minute", 0)) % 60
+            return {"label": "Clock", "tip": tip, "app": "clock",
+                    "native": {"kind": "alarm", "hour": h, "minute": m, "label": str(args.get("label", ""))[:60],
+                               "say": f"Alarm set for {_clock(h, m)}."}}
+        secs = max(1, min(int(args.get("seconds", 60)), 86400))
+        return {"label": "Clock", "tip": tip, "app": "clock",
+                "native": {"kind": "timer", "seconds": secs, "label": str(args.get("label", ""))[:60],
+                           "say": f"Timer started for {_duration(secs)}."}}
     if kind in ("phone_call", "sms_message"):
         contact, message = str(args.get("contact", "")), str(args.get("message", ""))
         number = dc.contact_number(contact) or ""
@@ -1064,6 +1082,9 @@ def quick_command(text):
     t = _clean_cmd(text)
     low = t.lower()
     now = datetime.now()
+    alarm = _quick_alarm(low)
+    if alarm:
+        return alarm
     special = _quick_control(text)
     if special:
         return special
@@ -1162,6 +1183,98 @@ def split_contact(rest):
 _DOC_WORDS = r"(?:a\s+|an\s+|the\s+|my\s+|new\s+)*(?:notepad|note pad|ms word|microsoft word|word document|word|google docs?|google document|docs?|document|text file)"
 _COMPOSE = re.compile(r"^(?:a|an|me a|me an)\s+(?:\w+\s+){0,3}(?:letter|email|mail|essay|paragraph|poem|story|note|summary|"
                       r"application|leave letter|report|speech|message|article|cover letter|resume|list)\b", re.I)
+
+
+def _clock(h, m):
+    h, m = int(h) % 24, int(m) % 60
+    return f"{(h % 12) or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
+
+
+def _duration(secs):
+    secs = int(secs)
+    h, rem = divmod(secs, 3600)
+    m, s = divmod(rem, 60)
+    parts = [f"{h} hour{'s' if h != 1 else ''}"] if h else []
+    parts += [f"{m} minute{'s' if m != 1 else ''}"] if m else []
+    parts += [f"{s} second{'s' if s != 1 else ''}"] if s and not h else []
+    return " ".join(parts) or "0 seconds"
+
+
+_UNIT = {"s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1, "m": 60, "min": 60, "mins": 60, "minute": 60,
+         "minutes": 60, "h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600}
+_NUMWORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+             "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40,
+             "forty five": 45, "fifty": 50, "half an": 30, "a": 1, "an": 1}
+
+
+def _words_to_digits(t):
+    for w, n in sorted(_NUMWORDS.items(), key=lambda x: -len(x[0])):
+        t = re.sub(rf"\b{w}\b(?=\s+(?:hour|hours|minute|minutes|min|mins|second|seconds|o'?clock|am|pm|a\.m|p\.m))",
+                   str(n), t)
+    return t
+
+
+def _quick_alarm(low):
+    """'set an alarm for 6 am', 'wake me up at 6:30', 'alarm in 10 minutes', 'timer for 5 minutes',
+    'remind me in 20 minutes to call mom'."""
+    t = _words_to_digits(low.replace("a.m.", "am").replace("p.m.", "pm").replace("a.m", "am").replace("p.m", "pm"))
+    t = re.sub(r"^(?:can you|could you|please|jarvis)\s+", "", t).strip(" .?!")
+    # timers / reminders: "set a timer for 10 minutes", "5 minute timer", "remind me in 20 minutes to ..."
+    m = (re.match(r"^(?:set|start|put|keep)?\s*(?:a|an)?\s*timer\s+(?:for\s+|of\s+)?(?P<n>\d+(?:\.\d+)?)\s*(?P<u>[a-z]+)(?:\s+(?:and\s+)?(?P<n2>\d+)\s*(?P<u2>[a-z]+))?(?:\s+(?:to|for)\s+(?P<label>.+))?$", t)
+         or re.match(r"^(?:set|start)?\s*(?:a|an)?\s*(?P<n>\d+(?:\.\d+)?)\s*(?P<u>[a-z]+)\s+timer(?:\s+(?:to|for)\s+(?P<label>.+))?$", t)
+         or re.match(r"^remind\s+me\s+in\s+(?P<n>\d+(?:\.\d+)?)\s*(?P<u>[a-z]+)(?:\s+(?:to|about)\s+(?P<label>.+))?$", t))
+    if m and m.group("u") in _UNIT:
+        secs = float(m.group("n")) * _UNIT[m.group("u")]
+        if m.groupdict().get("n2") and m.groupdict().get("u2") in _UNIT:
+            secs += float(m.group("n2")) * _UNIT[m.group("u2")]
+        secs = int(secs)
+        if 0 < secs <= 86400:
+            label = (m.groupdict().get("label") or "").strip()
+            return {"say": f"Starting a timer for {_duration(secs)}.",
+                    "actions": [{"type": "set_timer", "args": {"seconds": secs, "label": label}}]}
+    # alarms
+    m = (re.match(r"^(?:set|put|keep|create|make)?\s*(?:an?\s+|my\s+)?alarm\s+(?:for|at|to|on)?\s*(?P<t>.+)$", t)
+         or re.match(r"^wake\s+me\s+(?:up\s+)?(?:at|by|in)?\s*(?P<t>.+)$", t)
+         or re.match(r"^(?:set|put|keep)\s+(?:an?\s+)?alarm$", t))
+    if not m:
+        return None
+    when = (m.groupdict().get("t") or "").strip()
+    if not when:
+        return {"say": "For what time? Say, for example, set an alarm for 6 AM.", "actions": []}
+    now = datetime.now()
+    rel = re.match(r"^(?:in\s+)?(?P<n>\d+(?:\.\d+)?)\s*(?P<u>[a-z]+)$", when)
+    if rel and rel.group("u") in _UNIT and _UNIT[rel.group("u")] >= 60 and (when.startswith("in") or "alarm" in t):
+        from datetime import timedelta
+        at = now + timedelta(seconds=float(rel.group("n")) * _UNIT[rel.group("u")])
+        h, mi = at.hour, at.minute
+    else:
+        tm = re.search(r"(?P<h>\d{1,2})(?:[:. ](?P<m>\d{2}))?\s*(?P<ap>am|pm)?(?:\s*o'?clock)?", when)
+        if not tm:
+            return None
+        h, mi = int(tm.group("h")), int(tm.group("m") or 0)
+        ap = tm.group("ap")
+        if h > 23 or mi > 59:
+            return None
+        if not ap:
+            if re.search(r"\b(evening|night|afternoon|tonight|pm)\b", when):
+                ap = "am" if (re.search(r"\bnight\b", when) and h <= 4) else "pm"
+            elif re.search(r"\b(morning|am)\b", when):
+                ap = "am"
+        if ap == "pm" and h < 12:
+            h += 12
+        elif ap == "am" and h == 12:
+            h = 0
+        elif not ap and h <= 12:
+            # No AM/PM: pick the next time it comes round (6 at 2 PM means 6 PM).
+            today_am, today_pm = h % 12, h % 12 + 12
+            cur = now.hour * 60 + now.minute
+            h = today_am if today_am * 60 + mi > cur else (today_pm if today_pm * 60 + mi > cur else today_am)
+    label = ""
+    lm = re.search(r"\b(?:to|for|called|named)\s+(?P<l>[a-z][a-z ]{2,40})$", when)
+    if lm and not re.search(r"\d", lm.group("l")):
+        label = lm.group("l").strip()
+    return {"say": f"Setting an alarm for {_clock(h, mi)}.",
+            "actions": [{"type": "set_alarm", "args": {"hour": h, "minute": mi, "label": label}}]}
 
 
 def _quick_control(text):

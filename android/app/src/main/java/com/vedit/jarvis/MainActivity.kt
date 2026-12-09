@@ -705,6 +705,29 @@ class MainActivity : Activity() {
             return if (start(compose)) "composer" else "error"
         }
 
+        /** Sets an alarm in the Clock app without opening it. */
+        @JavascriptInterface
+        fun setAlarm(hour: Int, minute: Int, label: String): Boolean {
+            if (!trusted) return false
+            val intent = Intent(AlarmClock.ACTION_SET_ALARM)
+                .putExtra(AlarmClock.EXTRA_HOUR, hour)
+                .putExtra(AlarmClock.EXTRA_MINUTES, minute)
+                .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            if (label.isNotBlank()) intent.putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            return start(intent)
+        }
+
+        /** Starts a countdown timer in the Clock app. */
+        @JavascriptInterface
+        fun setTimer(seconds: Int, label: String): Boolean {
+            if (!trusted) return false
+            val intent = Intent(AlarmClock.ACTION_SET_TIMER)
+                .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+                .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            if (label.isNotBlank()) intent.putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            return start(intent)
+        }
+
         @JavascriptInterface
         fun openAccessibilitySettings() {
             if (!trusted) return

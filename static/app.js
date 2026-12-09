@@ -557,6 +557,10 @@ async function findPerson(n, viaVoice) {
 
 async function nativeComm(n, viaVoice) {
   const N = window.AndroidJarvis;
+  if (n.kind === "alarm" || n.kind === "timer") {
+    const ok = n.kind === "alarm" ? N.setAlarm(n.hour, n.minute, n.label || "") : N.setTimer(n.seconds, n.label || "");
+    return say(ok ? n.say : "I couldn't reach your Clock app.");
+  }
   const person = await findPerson(n, viaVoice);
   if (!person) return;
   let message = (person.message || n.message || "").trim();
