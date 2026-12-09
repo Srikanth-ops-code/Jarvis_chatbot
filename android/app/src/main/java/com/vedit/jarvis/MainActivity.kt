@@ -21,12 +21,18 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.content.ComponentName
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import java.io.ByteArrayInputStream
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONObject
@@ -93,6 +99,10 @@ class MainActivity : Activity() {
 
     private var recognizer: SpeechRecognizer? = null
     private var ended = true
+    private var lastLang = "en-IN"
+    private var triedGoogleService = false
+    private var speechShim = ""
+    private var shimHandle: ScriptHandler? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -112,6 +122,12 @@ class MainActivity : Activity() {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         web.addJavascriptInterface(Bridge(), "AndroidJarvis")
+        speechShim = try {
+            assets.open("native.js").bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            ""
+        }
+        installShim()
 
         web.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
@@ -123,6 +139,15 @@ class MainActivity : Activity() {
                 if (isOurs(url)) return false
                 openExternal(url)   // other sites and app links open in their own app / the browser
                 return true
+            }
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val u = request.url
+                if (speechShim.isNotEmpty() && u.path == "/static/native.js" && isOurs(u.toString())) {
+                    return WebResourceResponse("application/javascript", "utf-8",
+                        ByteArrayInputStream(speechShim.toByteArray()))
+                }
+                return null
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -137,7 +162,18 @@ class MainActivity : Activity() {
                 }
             }
         }
-        web.webChromeClient = WebChromeClient()
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val wantsMic = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                runOnUiThread {
+                    if (trusted && wantsMic && hasMic()) {
+                        request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                    } else {
+                        request.deny()
+                    }
+                }
+            }
+        }
 
         tts = TextToSpeech(this) { status -> ttsReady = status == TextToSpeech.SUCCESS }
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -173,6 +209,32 @@ class MainActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ helpers
+    private fun hasMic(): Boolean =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /** Runs the speech helper (native.js) at the start of every JARVIS page. */
+    private fun installShim() {
+        if (speechShim.isEmpty() || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        shimHandle?.remove()
+        val host = Uri.parse(serverUrl).host ?: return
+        shimHandle = WebViewCompat.addDocumentStartJavaScript(web, speechShim, setOf("https://$host"))
+    }
+
+    /** The app that does speech recognition on this phone (usually the Google app). */
+    private fun speechServicePackage(): String {
+        val setting = try {
+            Settings.Secure.getString(contentResolver, "voice_recognition_service")
+        } catch (e: Exception) {
+            null
+        }
+        return setting?.let { ComponentName.unflattenFromString(it)?.packageName }
+            ?: "com.google.android.googlequicksearchbox"
+    }
+
+    private fun openAppSettings(pkg: String) {
+        start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
+    }
+
     private fun isOurs(url: String): Boolean {
         if (url.startsWith("file:///android_asset/")) return true
         val u = Uri.parse(url)
@@ -307,7 +369,12 @@ class MainActivity : Activity() {
 
         override fun onError(error: Int) {
             val name = when (error) {
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "not-allowed"
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                    // JARVIS has the mic, so it's the phone's speech service that lacks it.
+                    // Try Google's recognizer directly once before asking the user.
+                    if (!triedGoogleService && retryWithGoogle()) return
+                    if (hasMic()) "service-not-allowed" else "not-allowed"
+                }
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "no-speech"
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "network"
                 else -> "aborted"
@@ -320,7 +387,23 @@ class MainActivity : Activity() {
     private fun firstResult(b: Bundle?): String? =
         b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
 
+    private fun retryWithGoogle(): Boolean {
+        triedGoogleService = true
+        val google = ComponentName("com.google.android.googlequicksearchbox",
+            "com.google.android.voicesearch.serviceapi.GoogleRecognitionService")
+        return try {
+            recognizer?.destroy()
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this, google).also { it.setRecognitionListener(listener) }
+            ended = true
+            startRecognition(lastLang)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     private fun startRecognition(lang: String) {
+        lastLang = lang
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             speechEvent("error", "not-allowed", false)
@@ -447,9 +530,29 @@ class MainActivity : Activity() {
             if (parsed.scheme != "https" || parsed.host.isNullOrBlank()) return false
             serverUrl = u
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("server", u).apply()
-            runOnUiThread { web.loadUrl("$u/?talk=1") }
+            runOnUiThread {
+                installShim()
+                web.loadUrl("$u/?talk=1")
+            }
             return true
         }
+
+        /** Opens the right place to allow the microphone. */
+        @JavascriptInterface
+        fun fixMic(reason: String) {
+            if (!trusted) return
+            runOnUiThread {
+                when {
+                    !hasMic() && shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) ->
+                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+                    !hasMic() -> openAppSettings(packageName)
+                    else -> openAppSettings(speechServicePackage())
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun micStatus(): String = if (hasMic()) "app-ok:" + speechServicePackage() else "app-blocked"
 
         @JavascriptInterface
         fun showSetup() {

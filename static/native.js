@@ -4,7 +4,7 @@
 // browser APIs the rest of the page already uses (SpeechRecognition / speechSynthesis).
 (function () {
   const N = window.AndroidJarvis;
-  if (!N) return;
+  if (!N || window.__jarvisNative) return;   // the app may already have installed this
   window.__jarvisNative = true;
 
   // ---------------------------------------------------------------- listening
@@ -85,6 +85,8 @@
 
   // ---------------------------------------------------------------- server address button
   document.addEventListener("DOMContentLoaded", () => {
+    const foot = document.querySelector("footer");
+    if (foot) foot.textContent = "JARVIS app · your phone's voice and apps";
     const hint = document.getElementById("installHint");
     if (!hint) return;
     const b = document.createElement("button");

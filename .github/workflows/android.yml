@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "android/**"
+      - "static/native.js"
       - ".github/workflows/android.yml"
   workflow_dispatch:
 
@@ -44,6 +45,9 @@ jobs:
         run: |
           pip install --quiet cryptography
           python3 android/tools/make_keystore.py android/jarvis-signing.p12
+
+      - name: Bundle the speech helper into the app
+        run: cp static/native.js android/app/src/main/assets/native.js
 
       - name: Build APK
         run: gradle -p android assembleRelease --no-daemon --stacktrace

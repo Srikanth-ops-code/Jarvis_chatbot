@@ -173,7 +173,13 @@ function listenOnce({ firstWaitMs = 8000, pauseMs = pauseSetting(), maxMs = 9000
       rec.onerror = e => {
         if (e.error === "not-allowed" || e.error === "service-not-allowed") {
           done = true; activeListen = null; clearInterval(timer);
-          reject(Error("Microphone permission was blocked. Allow the mic for this site and try again."));
+          const err = Error(!window.__jarvisNative
+            ? "Microphone permission was blocked. Allow the mic for this site and try again."
+            : e.error === "service-not-allowed"
+              ? "JARVIS has the microphone, but your phone's speech service (the Google app) doesn't. Tap Fix microphone, then Permissions > Microphone > Allow."
+              : "JARVIS needs the microphone. Tap Fix microphone and choose Allow.");
+          err.micReason = e.error;
+          reject(err);
         }
       };
       rec.onend = () => {
@@ -194,6 +200,15 @@ function listenOnce({ firstWaitMs = 8000, pauseMs = pauseSetting(), maxMs = 9000
   });
 }
 
+function micProblem(e) {
+  const el = addMessage("assistant", e.message);
+  if (window.__jarvisNative && e.micReason) {
+    const b = document.createElement("button"); b.type = "button"; b.className = "secondary copy-btn";
+    b.textContent = "Fix microphone"; b.onclick = () => window.AndroidJarvis.fixMic(e.micReason);
+    el.append(b);
+  }
+}
+
 // Hands-free: keep listening for the word "Jarvis" while this page is open.
 function startWake() {
   if (!SR) { alert("Hands-free mode needs Chrome (Android/PC) or Safari (iPhone)."); $("handsFree").checked = false; return; }
@@ -212,7 +227,15 @@ function startWake() {
       }
     }
   };
-  rec.onerror = e => { if (e.error === "not-allowed") { $("handsFree").checked = false; wakeWanted = false; alert("Microphone permission was blocked."); } };
+  rec.onerror = e => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      $("handsFree").checked = false; wakeWanted = false;
+      const err = Error(window.__jarvisNative && e.error === "service-not-allowed"
+        ? "JARVIS has the microphone, but your phone's speech service (the Google app) doesn't. Tap Fix microphone."
+        : "Microphone permission was blocked." + (window.__jarvisNative ? " Tap Fix microphone." : ""));
+      err.micReason = e.error; micProblem(err);
+    }
+  };
   rec.onend = () => { wakeRec = null; if (wakeWanted && !busy) setTimeout(startWake, 250); };
   try { rec.start(); setState("wake"); } catch { wakeRec = null; }
 }
@@ -225,7 +248,7 @@ async function onWake(command) {
   chime(1100);
   // Keep listening after "Jarvis …" so a longer request isn't cut off at the first pause.
   try { command = await listenOnce({ firstWaitMs: command ? 1500 : 7000, prefix: command }); }
-  catch (e) { addMessage("assistant", e.message); }
+  catch (e) { micProblem(e); }
   if (command) await ask(command, true);
   else { setState("idle"); resumeWake(); }
 }
@@ -256,7 +279,7 @@ async function talk() {
   try {
     const text = await listenOnce();
     if (text) await ask(text, true); else { setState("idle"); resumeWake(); }
-  } catch (e) { addMessage("assistant", e.message); setState("idle"); }
+  } catch (e) { micProblem(e); setState("idle"); }
 }
 $("orb").onclick = talk;
 $("micBtn").onclick = talk;
