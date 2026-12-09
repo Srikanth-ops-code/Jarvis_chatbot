@@ -372,6 +372,10 @@ function targetHref(t) {
   return t.url || t.scheme;
 }
 function openTarget(t) {
+  if (window.__jarvisNative) {
+    // Inside the JARVIS Android app: the phone opens it directly (any installed app).
+    try { return !!window.AndroidJarvis.open(JSON.stringify(t)); } catch (e) { return false; }
+  }
   if (t.device) return pickMedia(t.device);
   const href = targetHref(t);
   if (!href) return;
@@ -439,7 +443,8 @@ function laptopHandoff(question, el) {
 // Cloud version: documents can't be typed for you, so the text is copied for pasting.
 async function copyForPaste(text) {
   let copied = false;
-  try { await navigator.clipboard.writeText(text); copied = true; } catch {}
+  if (window.__jarvisNative) { try { window.AndroidJarvis.copyText(text); copied = true; } catch (e) {} }
+  if (!copied) { try { await navigator.clipboard.writeText(text); copied = true; } catch {} }
   const el = addMessage("assistant", text);
   const b = document.createElement("button"); b.type = "button"; b.className = "secondary copy-btn";
   b.textContent = copied ? "Copied ✓ (tap to copy again)" : "Copy text";
@@ -450,6 +455,18 @@ async function showResults(results, viaVoice = false) {
   const next = [];
   for (const x of results || []) {
     if (x.copy_text) { await copyForPaste(x.copy_text); addMessage("assistant", x.result); await speak(x.result); }
+    const nt = x.open || (x.open_url && !x.copy_text ? { url: x.open_url, label: "link" } : null);
+    if (nt && window.__jarvisNative && openTarget(nt)) {
+      if (x.soft || x.type === "whatsapp_message") {
+        const said = x.type === "whatsapp_message" ? x.result : `Opening ${nt.label}.`;
+        addMessage("assistant", said); await speak(said);
+      }
+      continue;
+    }
+    if (x.soft && window.__jarvisNative && x.open) {
+      const said = `I couldn't find ${x.open.label} on this phone.`;
+      addMessage("assistant", said); await speak(said); continue;
+    }
     if (x.open || (x.open_url && !x.copy_text)) {
       const t = x.open || { url: x.open_url, label: "link" };
       if (x.type === "whatsapp_message") addMessage("assistant", x.result);

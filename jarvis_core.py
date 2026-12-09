@@ -792,6 +792,7 @@ PHONE_APPS = {
     "chrome": {"label": "Chrome", "web": "https://www.google.com/"},
     "play store": {"label": "Play Store", "scheme": "market://search?q=", "web": "https://play.google.com/store"},
     "phone": {"label": "Phone", "scheme": "tel:"},
+    "calls": {"label": "Calls", "scheme": "tel:"},
     "messages": {"label": "Messages", "scheme": "sms:"},
     "camera": {"label": "Camera", "device": "camera"},
     "gallery": {"label": "Gallery", "device": "gallery"},
@@ -805,6 +806,8 @@ PHONE_APPS = {
     "files": {"label": "My Files", "none": True, "tip": "Phones don't let web apps open My Files. Open it from your app drawer."},
     "notes": {"label": "Samsung Notes", "none": True, "tip": "Phones don't let web apps open Samsung Notes. Say 'open google docs and write ...' instead."},
     "contacts": {"label": "Contacts", "none": True, "tip": "Phones don't let web apps open Contacts. Say 'open phone' to open the dialer."},
+    "music": {"label": "Music", "none": True, "tip": "Say 'play' and a song name, and I'll play it on YouTube."},
+    "browser": {"label": "Browser", "web": "https://www.google.com/"},
 }
 PHONE_ALIASES = {
     "whats app": "whatsapp", "you tube": "youtube", "yt music": "youtube music", "insta": "instagram",
@@ -821,6 +824,11 @@ PHONE_ALIASES = {
     "alarms": "clock", "timer": "clock", "my files": "files", "file manager": "files", "samsung notes": "notes",
     "google pay": "gpay", "g pay": "gpay", "phone pe": "phonepe",
     "explorer": "files", "file explorer": "files", "calculator app": "calculator",
+    "call log": "calls", "recent calls": "calls", "call history": "calls", "my calls": "calls", "calls app": "calls",
+    "mails": "email", "my mails": "email", "mail app": "email", "email app": "email", "my emails": "email",
+    "calender": "calendar", "my calendar": "calendar", "my calender": "calendar", "my messages": "messages",
+    "texts": "messages", "my contacts": "contacts", "contact": "contacts", "my gallery": "gallery",
+    "my camera": "camera", "music": "music", "browser": "browser",
 }
 
 
@@ -851,10 +859,10 @@ def device_open(action):
         if key:
             spec = PHONE_APPS[key]
             if spec.get("none"):
-                return {"label": spec["label"], "tip": spec["tip"]}
+                return {"label": spec["label"], "tip": spec["tip"], "app": key}
             if spec.get("device"):
-                return {"label": spec["label"], "device": spec["device"]}
-            out = {"label": spec["label"], "url": spec.get("web")}
+                return {"label": spec["label"], "device": spec["device"], "app": key}
+            out = {"label": spec["label"], "url": spec.get("web"), "app": key}
             if spec.get("scheme"):
                 out["scheme"] = spec["scheme"]
             if spec.get("pkg") and spec.get("web"):
@@ -864,7 +872,8 @@ def device_open(action):
                                    or name.strip().lower() in APP_ALIASES):
             return None  # a laptop app (VS Code, Word, Notepad...) - needs Laptop JARVIS
         url = KNOWN_SITES.get(name.strip().lower()) or resolve_website(name)
-        return {"label": name.strip().title() or "website", "url": url}
+        # "app" lets the Android app open an installed app with this name (e.g. Truecaller) first.
+        return {"label": name.strip().title() or "website", "url": url, "app": name.strip().lower()}
     if kind == "play_youtube":
         url = youtube_url(str(args.get("query", "")))
         return {"label": "YouTube", "url": url,
@@ -956,7 +965,9 @@ def run_actions(actions, client="laptop"):
             if client == "phone":
                 target = device_open(act)
                 if target and target.get("tip"):
-                    results.append({"ok": False, "type": act["type"], "result": target["tip"], "soft": True})
+                    # The Android app can still open these; the tip is for browsers.
+                    results.append({"ok": False, "type": act["type"], "result": target["tip"], "soft": True,
+                                    "open": target})
                     continue
                 if target:
                     msg = ("WhatsApp opens with your message - tap Send." if act["type"] == "whatsapp_message"

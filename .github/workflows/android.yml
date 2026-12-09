@@ -1,0 +1,62 @@
+name: Build JARVIS Android app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Create signing key
+        env:
+          JARVIS_SIGNING_SEED: ${{ secrets.JARVIS_SIGNING_SEED }}
+        run: |
+          pip install --quiet cryptography
+          python3 android/tools/make_keystore.py android/jarvis-signing.p12
+
+      - name: Build APK
+        run: gradle -p android assembleRelease --no-daemon --stacktrace
+
+      - name: Keep the APK as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+
+      - name: Publish download link
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk JARVIS.apk
+          if ! gh release view android-latest >/dev/null 2>&1; then
+            gh release create android-latest --target "$GITHUB_SHA" --title "JARVIS Android app" \
+              --notes "Download JARVIS.apk on your phone and install it. This link always has the newest build."
+          fi
+          gh release upload android-latest JARVIS.apk --clobber
+          echo "Download: https://github.com/${GITHUB_REPOSITORY}/releases/download/android-latest/JARVIS.apk"

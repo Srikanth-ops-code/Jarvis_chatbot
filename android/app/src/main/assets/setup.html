@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connect JARVIS</title>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#080d19;color:#e6f0ff;font-family:system-ui,sans-serif;padding:20px;box-sizing:border-box}
+  .card{width:min(420px,100%);background:#091326;border:1px solid #263d5d;border-radius:18px;padding:24px}
+  h1{margin:0 0 6px;font-size:22px;letter-spacing:3px}
+  p{color:#8fa9c9;font-size:14px;line-height:1.5;margin:8px 0}
+  label{display:block;font-size:12px;color:#8fa9c9;margin:16px 0 6px;letter-spacing:1px;text-transform:uppercase}
+  input{width:100%;box-sizing:border-box;padding:14px;border-radius:12px;border:1px solid #263d5d;background:#050b17;color:#fff;font-size:16px}
+  button{margin-top:16px;width:100%;padding:15px;border:0;border-radius:12px;background:linear-gradient(135deg,#1e9ed1,#6a5cff);color:#fff;font-size:16px;font-weight:700}
+  .msg{color:#ff8fa3;min-height:18px}
+  ol{color:#8fa9c9;font-size:13px;padding-left:18px;line-height:1.6}
+</style></head>
+<body><form class="card" id="f">
+  <h1>JARVIS</h1>
+  <p>Connect the app to your online JARVIS.</p>
+  <p class="msg" id="msg"></p>
+  <label for="url">Your JARVIS address</label>
+  <input id="url" type="url" inputmode="url" autocomplete="off" placeholder="https://vedit-jarvis.onrender.com" required>
+  <button>Connect</button>
+  <ol>
+    <li>Open your Render dashboard and copy the address that ends with <b>.onrender.com</b>.</li>
+    <li>Paste it above and tap <b>Connect</b>.</li>
+    <li>The first open can take about a minute if JARVIS was asleep.</li>
+  </ol>
+</form>
+<script>
+  const q = new URLSearchParams(location.search);
+  document.getElementById("msg").textContent = q.get("msg") || "";
+  document.getElementById("url").value = q.get("url") || "https://vedit-jarvis.onrender.com";
+  document.getElementById("f").onsubmit = e => {
+    e.preventDefault();
+    const ok = window.AndroidJarvis && AndroidJarvis.setServer(document.getElementById("url").value);
+    if (!ok) document.getElementById("msg").textContent = "Please enter an https:// address.";
+  };
+</script>
+</body></html>
