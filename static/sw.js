@@ -1,5 +1,5 @@
 // Caches the app shell so Jarvis opens instantly; questions always go to the laptop.
-const CACHE = "jarvis-v11";
+const CACHE = "jarvis-v12";
 const SHELL = ["/", "/static/style.css", "/static/native.js", "/static/app.js", "/static/icon-192.png", "/manifest.webmanifest"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {})); self.skipWaiting(); });
 self.addEventListener("activate", e => {

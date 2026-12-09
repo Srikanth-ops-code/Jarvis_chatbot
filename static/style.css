@@ -47,3 +47,4 @@ body[data-state=listening] .mic{background:#d6335a}
 .media-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .media-row img,.media-row video{width:96px;height:96px;object-fit:cover;border-radius:10px;border:1px solid #263d5d}
 a.handoff{display:inline-block;text-decoration:none;color:#cfe0f5}
+.message > div{white-space:pre-line}

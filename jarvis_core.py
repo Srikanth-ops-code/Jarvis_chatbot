@@ -56,6 +56,8 @@ Allowed action types and arguments:
 - sms_message: {"contact":"name","message":"exact text"}  (sends an SMS from the phone; the app asks first)
 - set_alarm: {"hour":0-23,"minute":0-59,"label":"optional"}   (sets an alarm in the phone's Clock app)
 - set_timer: {"seconds":number,"label":"optional"}           (starts a timer in the phone's Clock app)
+- play_media: {"app":"spotify|youtube music|jiosaavn|gaana|hotstar|netflix|prime video|zee5|sonyliv","query":"song, movie or series"}
+- read_notifications: {"app":"whatsapp|instagram|telegram|sms|all","filter":"optional word, e.g. reel"}  (reads new messages aloud on the phone)
 - write_document: {"app":"notepad|word|google docs","text":"text to type","compose":false}  (compose=true: write the text from the user's description)
 - type_text: {"text":"text"}                    (types into the window that is in front)
 - press_key: {"keys":"enter|ctrl+s|..."}
@@ -97,7 +99,7 @@ TEXT_EXTENSIONS = {".txt", ".md", ".json", ".csv", ".js", ".html", ".css", ".py"
 ALL_ACTIONS = {"open_app", "open_website", "browser_search", "play_youtube", "web_research",
                "create_folder", "create_text_file", "list_files", "read_text_file",
                "site_search", "whatsapp_message", "whatsapp_send", "write_document", "type_text", "press_key",
-               "phone_call", "sms_message", "set_alarm", "set_timer"}
+               "phone_call", "sms_message", "set_alarm", "set_timer", "play_media", "read_notifications"}
 # Actions that only read or open allowlisted things run straight away.
 # Actions that write to disk always need a "yes" first.
 # Set JARVIS_CONFIRM_ALL=1 to require confirmation for every action.
@@ -622,6 +624,8 @@ def describe_action(action):
         "whatsapp_message": f"message {a.get('contact', '')} on WhatsApp",
         "whatsapp_send": f"send \"{a.get('message', '')}\" to {a.get('contact', '')}",
         "phone_call": f"call {a.get('contact', '')}",
+        "play_media": f"play {a.get('query', '')} on {MEDIA_APPS.get(a.get('app', ''), {}).get('label', a.get('app', ''))}",
+        "read_notifications": f"read your {a.get('app', '')} messages",
         "set_alarm": f"set an alarm for {_clock(a.get('hour', 0), a.get('minute', 0))}",
         "set_timer": f"start a timer for {_duration(a.get('seconds', 0))}",
         "sms_message": f"text {a.get('contact', '')}",
@@ -676,6 +680,12 @@ def execute_action(action):
         raise ValueError("Calls and SMS work in the JARVIS app on your phone.")
     if kind in ("set_alarm", "set_timer"):
         raise ValueError("Alarms and timers work in the JARVIS app on your phone.")
+    if kind == "play_media":
+        spec = MEDIA_APPS.get(str(args.get("app", "")), {})
+        webbrowser.open(media_search_url(args.get("app", ""), args.get("query", "")))
+        return f"Opened {spec.get('label', 'it')} for {args.get('query', '')}."
+    if kind == "read_notifications":
+        raise ValueError("Reading your messages works in the JARVIS app on your phone.")
     if kind == "write_document":
         text = str(args.get("text", "")).strip()
         if not text:
@@ -778,6 +788,9 @@ PHONE_APPS = {
     "youtube": {"label": "YouTube", "pkg": "com.google.android.youtube", "web": "https://www.youtube.com/"},
     "youtube music": {"label": "YouTube Music", "pkg": "com.google.android.apps.youtube.music", "web": "https://music.youtube.com/"},
     "instagram": {"label": "Instagram", "pkg": "com.instagram.android", "web": "https://www.instagram.com/"},
+    "instagram reels": {"label": "Instagram Reels", "pkg": "com.instagram.android", "web": "https://www.instagram.com/reels/"},
+    "instagram messages": {"label": "Instagram messages", "pkg": "com.instagram.android",
+                           "web": "https://www.instagram.com/direct/inbox/"},
     "facebook": {"label": "Facebook", "pkg": "com.facebook.katana", "web": "https://www.facebook.com/"},
     "spotify": {"label": "Spotify", "pkg": "com.spotify.music", "web": "https://open.spotify.com/"},
     "telegram": {"label": "Telegram", "pkg": "org.telegram.messenger", "web": "https://t.me/"},
@@ -837,6 +850,10 @@ PHONE_ALIASES = {
     "alarms": "clock", "timer": "clock", "my files": "files", "file manager": "files", "samsung notes": "notes",
     "google pay": "gpay", "g pay": "gpay", "phone pe": "phonepe",
     "explorer": "files", "file explorer": "files", "calculator app": "calculator",
+    "reels": "instagram reels", "insta reels": "instagram reels", "instagram reel": "instagram reels",
+    "reels on instagram": "instagram reels", "instagram inbox": "instagram messages",
+    "instagram dms": "instagram messages", "instagram dm": "instagram messages", "insta messages": "instagram messages",
+    "instagram chats": "instagram messages", "insta dms": "instagram messages",
     "call log": "calls", "recent calls": "calls", "call history": "calls", "my calls": "calls", "calls app": "calls",
     "mails": "email", "my mails": "email", "mail app": "email", "email app": "email", "my emails": "email",
     "calender": "calendar", "my calendar": "calendar", "my calender": "calendar", "my messages": "messages",
@@ -911,6 +928,21 @@ def device_open(action):
                 # The JARVIS Android app finds the contact on the phone, asks, then sends.
                 "native": {"kind": "whatsapp", "contact": contact, "message": message,
                            "split": args.get("split", ""), "number": number or ""}}
+    if kind == "play_media":
+        key, q = str(args.get("app", "")), str(args.get("query", "")).strip()
+        spec = MEDIA_APPS.get(key, {"label": key.title()})
+        url = media_search_url(key, q)
+        out = {"label": spec["label"], "url": url, "app": key,
+               "native": {"kind": "media", "pkg": spec.get("pkg", ""), "query": q, "url": url,
+                          "label": spec["label"], "music": bool(spec.get("music"))}}
+        if spec.get("pkg") and spec.get("search"):
+            out["android"] = _android_link(spec["pkg"], url)
+        return out
+    if kind == "read_notifications":
+        app = str(args.get("app", "all")) or "all"
+        return {"label": "Messages", "app": "messages",
+                "tip": "Reading your messages needs the JARVIS app on your phone.",
+                "native": {"kind": "read", "app": app, "filter": str(args.get("filter", ""))}}
     if kind in ("set_alarm", "set_timer"):
         tip = ("Alarms and timers need the JARVIS app on your phone - a web page can't set them. "
                "Or say 'Hi Bixby, set an alarm'.")
@@ -1082,9 +1114,10 @@ def quick_command(text):
     t = _clean_cmd(text)
     low = t.lower()
     now = datetime.now()
-    alarm = _quick_alarm(low)
-    if alarm:
-        return alarm
+    for helper in (_quick_alarm, _quick_instagram, _quick_media, _quick_read):
+        hit = helper(re.sub(r"^(?:hey\s+|ok\s+)?jarvis\W*|^(?:can you|could you|please)\s+", "", low).strip(" .?!"))
+        if hit:
+            return hit
     special = _quick_control(text)
     if special:
         return special
@@ -1183,6 +1216,98 @@ def split_contact(rest):
 _DOC_WORDS = r"(?:a\s+|an\s+|the\s+|my\s+|new\s+)*(?:notepad|note pad|ms word|microsoft word|word document|word|google docs?|google document|docs?|document|text file)"
 _COMPOSE = re.compile(r"^(?:a|an|me a|me an)\s+(?:\w+\s+){0,3}(?:letter|email|mail|essay|paragraph|poem|story|note|summary|"
                       r"application|leave letter|report|speech|message|article|cover letter|resume|list)\b", re.I)
+
+
+# Music and video apps: how to search them, and their Android app IDs.
+MEDIA_APPS = {
+    "spotify": {"label": "Spotify", "pkg": "com.spotify.music", "search": "https://open.spotify.com/search/{q}", "music": True},
+    "youtube music": {"label": "YouTube Music", "pkg": "com.google.android.apps.youtube.music",
+                      "search": "https://music.youtube.com/search?q={q}", "music": True},
+    "jiosaavn": {"label": "JioSaavn", "pkg": "com.jio.media.jiobeats", "search": "https://www.jiosaavn.com/search/{q}", "music": True},
+    "gaana": {"label": "Gaana", "pkg": "com.gaana", "search": "https://gaana.com/search/{q}", "music": True},
+    "hotstar": {"label": "JioHotstar", "pkg": "in.startv.hotstar"},
+    "netflix": {"label": "Netflix", "pkg": "com.netflix.mediaclient", "search": "https://www.netflix.com/search?q={q}"},
+    "prime video": {"label": "Prime Video", "pkg": "com.amazon.avod.thirdpartyclient",
+                    "search": "https://www.primevideo.com/search/ref=atv_nb_sr?phrase={q}"},
+    "zee5": {"label": "ZEE5", "pkg": "com.graymatrix.did"},
+    "sonyliv": {"label": "SonyLIV", "pkg": "com.sonyliv"},
+}
+MEDIA_ALIASES = {
+    "jio hotstar": "hotstar", "jiohotstar": "hotstar", "disney hotstar": "hotstar", "hot star": "hotstar",
+    "disney plus hotstar": "hotstar", "prime": "prime video", "amazon prime": "prime video",
+    "amazon prime video": "prime video", "saavn": "jiosaavn", "jio saavn": "jiosaavn", "zee 5": "zee5",
+    "sony liv": "sonyliv", "yt music": "youtube music", "spotify app": "spotify",
+}
+_MEDIA_NAMES = "|".join(sorted([re.escape(k) for k in list(MEDIA_APPS) + list(MEDIA_ALIASES)], key=len, reverse=True))
+
+
+def media_key(name):
+    n = str(name or "").lower().strip()
+    n = MEDIA_ALIASES.get(n, n)
+    return n if n in MEDIA_APPS else None
+
+
+def media_search_url(key, query):
+    spec = MEDIA_APPS.get(key, {})
+    q = urllib.parse.quote(str(query).strip()[:200])
+    if spec.get("search"):
+        return spec["search"].format(q=q)
+    # No public search link: Google shows a "Watch on <app>" button that opens the title in the app.
+    return "https://www.google.com/search?q=" + urllib.parse.quote(f"watch {query} on {spec.get('label', key)}")
+
+
+def _quick_media(t):
+    """'play shape of you on spotify', 'open jio hotstar and play Special Ops', 'watch Stranger Things on netflix'."""
+    m = (re.match(rf"^(?:play|watch|stream|put on|listen to)\s+(?P<q>.+?)\s+(?:on|in|from)\s+(?P<a>{_MEDIA_NAMES})(?:\s+app)?$", t)
+         or re.match(rf"^(?:open|go to|launch|start)\s+(?P<a>{_MEDIA_NAMES})(?:\s+app)?\s*(?:and|,)?\s*(?:play|watch|stream|search(?:\s+for)?|put on)\s+(?P<q>.+)$", t)
+         or re.match(rf"^(?P<a>{_MEDIA_NAMES})\s+(?:play|watch|par|pe|me)\s+(?P<q>.+?)(?:\s+(?:play karo|chalao|lagao|dikhao))?$", t)
+         or re.match(rf"^(?P<q>.+?)\s+(?:on|in)\s+(?P<a>{_MEDIA_NAMES})\s+(?:play karo|chalao|lagao|dikhao|bajao)$", t))
+    if not m:
+        return None
+    key = media_key(m.group("a"))
+    q = re.sub(r"^(?:the\s+)?(?:movie|series|show|song|web series)\s+", "", m.group("q").strip(" .\"'"))
+    q = re.sub(r"\s+(?:movie|series|show|song|songs|web series)$", "", q).strip()
+    if not key or not q or re.fullmatch(r"(?:app|it|open|kholo|khol do|start|launch|something)", q):
+        return None
+    label = MEDIA_APPS[key]["label"]
+    return {"say": f"Playing {q} on {label}.", "actions": [{"type": "play_media", "args": {"app": key, "query": q}}]}
+
+
+_READ_APPS = {"whatsapp": "whatsapp", "whats app": "whatsapp", "instagram": "instagram", "insta": "instagram",
+              "telegram": "telegram", "sms": "sms", "text": "sms", "messages": "all"}
+
+
+def _quick_read(t):
+    """'read my whatsapp messages', 'any new messages', 'who messaged me on instagram', 'who sent me reels'."""
+    asks = (re.match(r"^(?:read|check)\b.*\b(?:messages?|msgs|texts?|chats?|notifications?|dms?|reels?)\b", t)
+            or re.match(r"^(?:any|do i have any|did i get any|have i got any|are there any)\s+(?:new\s+|unread\s+)?"
+                        r"(?:whats\s?app\s+|instagram\s+|insta\s+|telegram\s+)?(?:messages?|msgs|texts?|dms?|notifications?|reels?)\b", t)
+            or re.match(r"^who\s+(?:has\s+|have\s+)?(?:messaged|texted|sent|is messaging|pinged)\s+me\b", t)
+            or re.match(r"^(?:what are|show me|tell me|read out)\s+(?:my\s+)?(?:latest|new|unread|recent)\s+.*\b(?:messages?|msgs|dms?)\b", t)
+            or re.match(r"^(?:my\s+)?(?:latest|new|unread|recent)\s+(?:whats\s?app\s+|instagram\s+|insta\s+|telegram\s+)?(?:messages?|msgs|dms?)$", t))
+    if not asks:
+        return None
+    app = "all"
+    for word, key in _READ_APPS.items():
+        if re.search(rf"\b{word}\b", t) and key != "all":
+            app = key
+            break
+    filt = "reel" if re.search(r"\breels?\b", t) else ""
+    if filt and app == "all":
+        app = "instagram"
+    names = {"whatsapp": "WhatsApp", "instagram": "Instagram", "telegram": "Telegram", "sms": "SMS", "all": "new"}
+    return {"say": f"Checking your {names[app]} messages.",
+            "actions": [{"type": "read_notifications", "args": {"app": app, "filter": filt}}]}
+
+
+def _quick_instagram(t):
+    if re.match(r"^(?:open\s+(?:instagram|insta)\s*(?:and)?\s*)?(?:play|watch|show|open|scroll)?\s*(?:me\s+)?(?:instagram\s+|insta\s+)?reels(?:\s+on\s+(?:instagram|insta))?$", t) \
+            or re.match(r"^open\s+(?:instagram|insta)\s+(?:and\s+)?(?:play|watch|show)\s+reels?$", t):
+        return {"say": "Opening Instagram Reels.", "actions": [{"type": "open_website", "args": {"site": "instagram reels"}}]}
+    if re.match(r"^open\s+(?:my\s+)?(?:instagram|insta)\s+(?:messages|dms?|inbox|chats)$", t) \
+            or re.match(r"^open\s+(?:instagram|insta)\s+(?:and\s+)?(?:open|show|check)\s+(?:my\s+)?(?:messages|dms?|inbox|chats)$", t):
+        return {"say": "Opening your Instagram messages.", "actions": [{"type": "open_website", "args": {"site": "instagram messages"}}]}
+    return None
 
 
 def _clock(h, m):

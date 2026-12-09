@@ -18,6 +18,7 @@ import android.os.Looper
 import android.provider.ContactsContract
 import android.telephony.SmsManager
 import org.json.JSONArray
+import android.app.SearchManager
 import android.provider.AlarmClock
 import android.provider.CallLog
 import android.provider.MediaStore
@@ -300,6 +301,9 @@ class MainActivity : Activity() {
         val url = str(o, "url")
         return url.isNotBlank() && openExternal(url)
     }
+
+    @Suppress("DEPRECATION")
+    private fun resolves(intent: Intent): Boolean = packageManager.queryIntentActivities(intent, 0).isNotEmpty()
 
     private fun selector(category: String): Intent =
         Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, category)
@@ -726,6 +730,49 @@ class MainActivity : Activity() {
                 .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
             if (label.isNotBlank()) intent.putExtra(AlarmClock.EXTRA_MESSAGE, label)
             return start(intent)
+        }
+
+        /**
+         * Plays something in a music / video app:
+         *  1. ask the app to play it directly (Spotify and most music apps support this),
+         *  2. otherwise ask the app to search for it,
+         *  3. otherwise open the app's search page or Google's "Watch on <app>" result.
+         * Returns "playing", "search", "web" or "error".
+         */
+        @JavascriptInterface
+        fun playMedia(pkg: String, query: String, url: String, music: Boolean): String {
+            if (!trusted) return "error"
+            if (pkg.isNotBlank()) {
+                val play = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+                    .setPackage(pkg)
+                    .putExtra(SearchManager.QUERY, query)
+                    .putExtra(MediaStore.EXTRA_MEDIA_FOCUS, if (music) "vnd.android.cursor.item/*" else "vnd.android.cursor.item/video")
+                if (resolves(play) && start(play)) return "playing"
+                val search = Intent(Intent.ACTION_SEARCH).setPackage(pkg).putExtra(SearchManager.QUERY, query)
+                if (resolves(search) && start(search)) return "search"
+                if (url.isNotBlank() && !url.contains("google.com/search")) {
+                    if (start(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(pkg))) return "search"
+                }
+            }
+            return if (url.isNotBlank() && openExternal(url)) "web" else "error"
+        }
+
+        @JavascriptInterface
+        fun notificationsReady(): Boolean {
+            val enabled = Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: ""
+            return enabled.contains(packageName)
+        }
+
+        @JavascriptInterface
+        fun readNotifications(app: String, filter: String): String {
+            if (!trusted) return "[]"
+            return JarvisNotifications.snapshot(app.ifBlank { "all" }, filter).toString()
+        }
+
+        @JavascriptInterface
+        fun openNotificationAccess() {
+            if (!trusted) return
+            start(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
 
         @JavascriptInterface

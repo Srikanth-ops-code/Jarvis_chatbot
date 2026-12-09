@@ -555,8 +555,43 @@ async function findPerson(n, viaVoice) {
   return person ? { ...person, message } : null;
 }
 
+// "Read my WhatsApp messages", "who sent me reels": reads new message notifications aloud.
+async function readMessages(n) {
+  const N = window.AndroidJarvis;
+  const names = { whatsapp: "WhatsApp", instagram: "Instagram", telegram: "Telegram", sms: "SMS", all: "" };
+  if (!N.notificationsReady()) {
+    const el = addMessage("assistant", "To read your messages, turn on Notification access for JARVIS (JARVIS message reader). Then ask me again.");
+    const b = document.createElement("button"); b.type = "button"; b.className = "secondary copy-btn";
+    b.textContent = "Turn on message reading"; b.onclick = () => N.openNotificationAccess(); el.append(b);
+    return speak("To read your messages, turn on notification access for JARVIS, then ask me again.");
+  }
+  let list = [];
+  try { list = JSON.parse(N.readNotifications(n.app || "all", n.filter || "")); } catch (e) { list = []; }
+  const appName = names[n.app] || "";
+  if (!list.length) {
+    return say(n.filter ? `No new ${n.filter}s${appName ? " on " + appName : ""}.` : `You have no new ${appName ? appName + " " : ""}messages.`);
+  }
+  const lines = list.slice(0, 8).map(m => {
+    const who = m.sender && m.sender !== m.chat && m.chat ? `${m.sender} in ${m.chat}` : (m.sender || m.chat || "Someone");
+    const where = n.app === "all" && names[m.app] ? ` on ${names[m.app]}` : "";
+    return `${who}${where}: ${m.text}`;
+  });
+  const head = `You have ${list.length} new ${appName ? appName + " " : ""}message${list.length === 1 ? "" : "s"}.`;
+  addMessage("assistant", head + "\n" + lines.join("\n"));
+  await speak(head);
+  for (const l of lines) await speak(l.replace(/:/, " says,"));
+}
+
 async function nativeComm(n, viaVoice) {
   const N = window.AndroidJarvis;
+  if (n.kind === "media") {
+    const r = N.playMedia(n.pkg || "", n.query, n.url || "", !!n.music);
+    if (r === "playing") return say(`Playing ${n.query} on ${n.label}.`);
+    if (r === "search") return say(`Here's ${n.query} on ${n.label}. Tap it to play.`);
+    if (r === "web") return say(`I found ${n.query}. Tap "Watch on ${n.label}" or the top result to play it.`);
+    return say(`I couldn't open ${n.label}. Is it installed?`);
+  }
+  if (n.kind === "read") return readMessages(n);
   if (n.kind === "alarm" || n.kind === "timer") {
     const ok = n.kind === "alarm" ? N.setAlarm(n.hour, n.minute, n.label || "") : N.setTimer(n.seconds, n.label || "");
     return say(ok ? n.say : "I couldn't reach your Clock app.");
