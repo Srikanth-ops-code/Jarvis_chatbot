@@ -1,0 +1,22 @@
+name: Attach Android USB install tool
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/platform-tools.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Google's platform tools (adb) for Windows
+        run: curl -fsSL -o platform-tools-windows.zip https://dl.google.com/android/repository/platform-tools-latest-windows.zip
+      - name: Attach to the android-latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload android-latest platform-tools-windows.zip --clobber --repo "$GITHUB_REPOSITORY"
