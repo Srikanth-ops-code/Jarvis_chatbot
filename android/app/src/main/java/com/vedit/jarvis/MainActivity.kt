@@ -331,10 +331,15 @@ class MainActivity : Activity() {
             else -> null
         }
         if (special != null && start(special)) return true
-        PACKAGES[n]?.let { pkg ->
-            packageManager.getLaunchIntentForPackage(pkg)?.let { if (start(it)) return true }
-        }
+        PACKAGES[n]?.let { pkg -> if (launchPackage(pkg)) return true }
+        if (n == "whatsapp" && launchPackage("com.whatsapp.w4b")) return true   // WhatsApp Business
         return launchByLabel(LABELS[n] ?: listOf(n))
+    }
+
+    /** Opens an app by its ID, two ways (the second works even if Android hides the app's details). */
+    private fun launchPackage(pkg: String): Boolean {
+        packageManager.getLaunchIntentForPackage(pkg)?.let { if (start(it)) return true }
+        return start(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg))
     }
 
     /** Finds an installed app by the name shown in the app drawer. */

@@ -1106,11 +1106,24 @@ def _clean_cmd(text):
     return re.sub(r"\s+", " ", t).strip(" .,!?")
 
 
+def _fix_spoken(text):
+    """Speech-to-text writes app names in many ways: 'whats app', "what's app", 'watsapp'..."""
+    t = str(text or "")
+    t = re.sub(r"\b(?:what'?s|whats|wats|what s)\s*a+pp?\b|\bwh?ats?app\b|\bwhatapp\b|\bwhatsap\b|\bwhats\s+aap\b",
+               "WhatsApp", t, flags=re.I)
+    # "what's up" is only WhatsApp right after open / launch / start
+    t = re.sub(r"\b(open|launch|start|go to)\s+(?:what'?s|whats)\s*up\b", r"\1 WhatsApp", t, flags=re.I)
+    t = re.sub(r"\binsta\s+gram\b", "Instagram", t, flags=re.I)
+    t = re.sub(r"\byou\s+tube\b", "YouTube", t, flags=re.I)
+    return t
+
+
 def quick_command(text):
     """
     Handles common commands instantly without asking the AI.
     Returns {"say": str, "actions": [...]} or None if the AI is needed.
     """
+    text = _fix_spoken(text)
     t = _clean_cmd(text)
     low = t.lower()
     now = datetime.now()
@@ -1194,7 +1207,7 @@ _WA = [  # WhatsApp phrasings -> (contact, message)
 # contacts.json) works out where the name ends.
 _WA_SPLIT = [
     r"^(?:open\s+whats\s?app\s*(?:and|,)?\s*)?(?:send|write)\s+(?:a\s+)?(?:whats\s?app\s+)?(?:message|msg)\s+to\s+(?P<rest>.+?)(?:\s+(?:on|in|via)\s+whats\s?app)?$",
-    r"^(?:open\s+whats\s?app\s*(?:and|,)?\s*)?(?:message|whats\s?app)\s+(?P<rest>[\w .]+\s+\S.*)$",
+    r"^(?:open\s+whats\s?app\s*(?:and|,)?\s*)?(?:message|whats\s?app)\s+(?!(?:open|kholo|khol|karo|start|launch|app)\b)(?P<rest>[\w .]+\s+\S.*)$",
 ]
 _SMS = [
     r"^(?:send\s+)?(?:an?\s+)?(?:sms|text message|normal message)\s+to\s+(?P<c>.+?)\s*(?:saying|that says|that|:|,)\s*(?P<m>.+)$",

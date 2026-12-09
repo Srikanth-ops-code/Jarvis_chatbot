@@ -28,6 +28,9 @@
         <intent>
             <action android:name="android.intent.action.SEARCH" />
         </intent>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="com.instagram.android" />
         <package android:name="com.spotify.music" />
         <package android:name="com.google.android.apps.youtube.music" />
         <package android:name="com.jio.media.jiobeats" />
