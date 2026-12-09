@@ -6,6 +6,12 @@ WhatsApp, YouTube, Instagram, PhonePe, and any other app by its name.
 It uses your phone's own speech recognition and voice.
 
 ## Install on your phone
+
+**If the phone says the app "can request access to sensitive data" and blocks it:** that's Play Protect's
+fraud protection, which blocks apps downloaded in a browser if they use accessibility or notification access.
+Install from your laptop over USB instead: run `install_jarvis_on_phone.bat` (steps are at the top of the file).
+
+Otherwise:
 1. On the phone, open:
    https://github.com/Srikanth-ops-code/Jarvis_chatbot/releases/download/android-latest/JARVIS.apk
 2. Open the downloaded `JARVIS.apk`. If asked, allow **Install unknown apps** for your browser.
