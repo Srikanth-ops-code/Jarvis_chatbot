@@ -452,6 +452,151 @@ function pickMedia(kind) {
   input.click();
 }
 
+// ---- Messages, calls and SMS in the JARVIS Android app
+const nativeWaiters = {};
+window.__nativeEvent = (kind, a, b) => {
+  const key = kind === "permission" ? "permission:" + a : kind;
+  const w = nativeWaiters[key];
+  if (w) w({ a: kind === "permission" ? b : a, b });
+};
+function nativeEvent(key, timeoutMs) {
+  return new Promise(resolve => {
+    const t = setTimeout(() => { delete nativeWaiters[key]; resolve(null); }, timeoutMs);
+    nativeWaiters[key] = v => { clearTimeout(t); delete nativeWaiters[key]; resolve(v); };
+  });
+}
+async function nativePermission(kind) {
+  const N = window.AndroidJarvis;
+  if (N.hasPermission(kind)) return true;
+  const wait = nativeEvent("permission:" + kind, 90000);
+  N.requestPermission(kind);
+  const r = await wait;
+  return !!(r && r.a);
+}
+async function say(text) { addMessage("assistant", text); await speak(text); }
+
+// Yes / no by voice or by the buttons.
+async function askYesNo(question, viaVoice) {
+  const panel = confirmByPanel([{ label: question, args: {} }]);
+  $("actionWhere").textContent = "Say yes or no, or tap a button.";
+  await speak(question);
+  let ok;
+  if (viaVoice && SR) {
+    const spoken = listenOnce({ firstWaitMs: 6000, pauseMs: 1200 })
+      .then(t => /\b(yes|yeah|yep|yup|sure|ok(ay)?|send( it)?|call( him| her)?|do it|go ahead|haan|ha|ji)\b/i.test(t || "") ? true
+             : (t ? false : null))
+      .catch(() => null);
+    ok = await Promise.race([panel, spoken.then(v => v === null ? panel : v)]);
+  } else {
+    ok = await panel;
+  }
+  $("actionPanel").classList.add("hidden");
+  return ok;
+}
+
+// Several contacts match: "I found Ravi Kumar and Ravi Teja. Which one?"
+async function chooseContact(list, viaVoice) {
+  list = list.slice(0, 4);
+  const names = list.map(c => c.name);
+  const q = `I found ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}. Which one?`;
+  const el = addMessage("assistant", q);
+  let pick;
+  const clicked = new Promise(resolve => {
+    pick = resolve;
+    list.forEach(c => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "secondary copy-btn";
+      b.textContent = c.name; b.onclick = () => resolve(c); el.append(b);
+    });
+  });
+  await speak(q);
+  if (!(viaVoice && SR)) return clicked;
+  const ordinals = ["first", "second", "third", "fourth"];
+  const spoken = listenOnce({ firstWaitMs: 7000, pauseMs: 1300 }).then(t => {
+    t = (t || "").toLowerCase();
+    if (!t) return null;
+    const o = ordinals.findIndex(w => t.includes(w));
+    if (o >= 0 && list[o]) return list[o];
+    let best = null, score = 0;
+    list.forEach(c => {
+      const sc = c.name.toLowerCase().split(/\s+/).filter(w => w.length > 1 && t.includes(w)).length;
+      if (sc > score) { score = sc; best = c; }
+    });
+    return best;
+  }).catch(() => null);
+  const r = await Promise.race([clicked, spoken.then(v => v || clicked)]);
+  pick(r);
+  return r;
+}
+
+// Finds the person in the phone's contacts (asks for the Contacts permission the first time).
+async function findPerson(n, viaVoice) {
+  const N = window.AndroidJarvis;
+  if (!(await nativePermission("contacts"))) {
+    if (n.number) return { name: n.contact, number: n.number, message: n.message };
+    await say("I need permission to read your contacts to find people. Please allow Contacts and try again.");
+    return null;
+  }
+  const lookup = name => { try { const r = JSON.parse(N.findContact(name)); return Array.isArray(r) ? r : []; } catch (e) { return []; } };
+  let contact = n.contact, message = n.message, list = [];
+  if (n.split) {
+    // "Ravi Kumar hii how are you": the longest start that matches a contact is the name.
+    const words = n.split.split(/\s+/);
+    for (let k = Math.min(3, words.length - 1); k >= 1 && !list.length; k--) {
+      const found = lookup(words.slice(0, k).join(" "));
+      if (found.length) { list = found; contact = words.slice(0, k).join(" "); message = words.slice(k).join(" "); }
+    }
+    message = (message || "").replace(/^(saying|that|message|a message|the message)\s+/i, "");
+  }
+  if (!list.length) list = lookup(contact);
+  if (!list.length && n.number) return { name: contact, number: n.number, message };
+  if (!list.length) { await say(`I couldn't find ${contact} in your contacts.`); return null; }
+  const exact = list.filter(c => c.name.toLowerCase() === contact.toLowerCase());
+  const person = exact.length === 1 ? exact[0] : list.length === 1 ? list[0] : await chooseContact(list, viaVoice);
+  return person ? { ...person, message } : null;
+}
+
+async function nativeComm(n, viaVoice) {
+  const N = window.AndroidJarvis;
+  const person = await findPerson(n, viaVoice);
+  if (!person) return;
+  let message = (person.message || n.message || "").trim();
+
+  if (n.kind === "call") {
+    if (!(await askYesNo(`Call ${person.name}?`, viaVoice))) return say("Okay, I won't call.");
+    await nativePermission("call");
+    const r = N.call(person.number);
+    return say(r === "calling" ? `Calling ${person.name}.` : r === "dialer" ? "I opened the dialer - tap the call button." : "I couldn't start the call.");
+  }
+
+  if (!message) {
+    await say("What should the message say?");
+    try { message = viaVoice && SR ? await listenOnce({ firstWaitMs: 8000 }) : ""; } catch (e) { message = ""; }
+    if (!message) return say("Okay, cancelled.");
+  }
+
+  if (n.kind === "sms") {
+    if (!(await askYesNo(`Send SMS "${message}" to ${person.name}?`, viaVoice))) return say("Okay, I won't send it.");
+    await nativePermission("sms");
+    const r = N.sendSms(person.number, message);
+    return say(r === "sent" ? `Sent to ${person.name}.` : r === "composer" ? "Your text is ready in Messages - tap Send." : "I couldn't send the SMS.");
+  }
+
+  // WhatsApp
+  if (!(await askYesNo(`Send "${message}" to ${person.name} on WhatsApp?`, viaVoice))) return say("Okay, I won't send it.");
+  const auto = N.autoSendReady();
+  const done = auto ? nativeEvent("whatsapp", 20000) : null;
+  const r = N.sendWhatsApp(person.number, message, auto);
+  if (r === "error") return say("I couldn't open WhatsApp. Is it installed?");
+  if (r === "auto") {
+    const res = await done;
+    return say(res && res.a ? `Sent to ${person.name}.` : "I typed the message but couldn't press Send. Please tap Send in WhatsApp.");
+  }
+  const el = addMessage("assistant", "Your message is ready in WhatsApp - tap Send. Want me to press Send for you next time? Turn on JARVIS auto-send:");
+  const b = document.createElement("button"); b.type = "button"; b.className = "secondary copy-btn";
+  b.textContent = "Turn on auto-send"; b.onclick = () => N.openAccessibilitySettings(); el.append(b);
+  await speak("Your message is ready in WhatsApp. Tap Send.");
+}
+
 // Laptop-only command typed into the online version on a laptop: run it in Laptop JARVIS.
 function laptopHandoff(question, el) {
   if (IS_ANDROID || IS_IOS) return;
@@ -478,6 +623,7 @@ async function showResults(results, viaVoice = false) {
   const next = [];
   for (const x of results || []) {
     if (x.copy_text) { await copyForPaste(x.copy_text); addMessage("assistant", x.result); await speak(x.result); }
+    if (x.open && x.open.native && window.__jarvisNative) { await nativeComm(x.open.native, viaVoice); continue; }
     const nt = x.open || (x.open_url && !x.copy_text ? { url: x.open_url, label: "link" } : null);
     if (nt && window.__jarvisNative && openTarget(nt)) {
       if (x.soft || x.type === "whatsapp_message") {
@@ -516,8 +662,11 @@ function confirmByPanel(actions) {
     actions.forEach(a => {
       const card = document.createElement("div"); card.className = "action-card";
       const title = document.createElement("b"); title.textContent = a.label || a.type;
-      const args = document.createElement("pre"); args.textContent = JSON.stringify(a.args, null, 2);
-      card.append(title, args); $("actions").append(card);
+      card.append(title);
+      if (a.args && Object.keys(a.args).length) {
+        const args = document.createElement("pre"); args.textContent = JSON.stringify(a.args, null, 2); card.append(args);
+      }
+      $("actions").append(card);
     });
     $("actionWhere").textContent = isLaptop ? "Nothing runs until you approve." : "This will run on your laptop.";
     $("actionPanel").classList.remove("hidden");

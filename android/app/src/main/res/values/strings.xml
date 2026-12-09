@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_label">JARVIS auto-send</string>
+    <string name="accessibility_description">Lets JARVIS press Send in WhatsApp after you say yes to a message. It only works inside WhatsApp, only right after you approve a message, and only if the typed text matches what you approved.</string>
+</resources>

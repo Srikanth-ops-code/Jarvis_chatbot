@@ -11,7 +11,13 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.ContactsContract
+import android.telephony.SmsManager
+import org.json.JSONArray
 import android.provider.AlarmClock
 import android.provider.CallLog
 import android.provider.MediaStore
@@ -445,6 +451,128 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Tells the page something happened: window.__nativeEvent(kind, a, b). */
+    private fun jsEvent(kind: String, a: Any?, b: Any? = null) {
+        fun js(v: Any?): String = when (v) {
+            null -> "null"
+            is Boolean, is Number -> v.toString()
+            else -> JSONObject.quote(v.toString())
+        }
+        runOnUiThread {
+            web.evaluateJavascript("window.__nativeEvent && window.__nativeEvent(${js(kind)}, ${js(a)}, ${js(b)})", null)
+        }
+    }
+
+    private fun permissionFor(kind: String): String? = when (kind) {
+        "contacts" -> Manifest.permission.READ_CONTACTS
+        "call" -> Manifest.permission.CALL_PHONE
+        "sms" -> Manifest.permission.SEND_SMS
+        "mic" -> Manifest.permission.RECORD_AUDIO
+        else -> null
+    }
+
+    private fun kindFor(permission: String): String = when (permission) {
+        Manifest.permission.READ_CONTACTS -> "contacts"
+        Manifest.permission.CALL_PHONE -> "call"
+        Manifest.permission.SEND_SMS -> "sms"
+        Manifest.permission.RECORD_AUDIO -> "mic"
+        else -> permission
+    }
+
+    private fun granted(permission: String): Boolean =
+        checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        permissions.forEachIndexed { i, perm ->
+            jsEvent("permission", kindFor(perm), grantResults.getOrNull(i) == PackageManager.PERMISSION_GRANTED)
+        }
+    }
+
+    // ------------------------------------------------------------------ contacts, WhatsApp, calls, SMS
+    /** Phone number with country code, digits only (India by default for 10-digit numbers). */
+    private fun waNumber(raw: String): String {
+        val digits = raw.filter { it.isDigit() }
+        return when {
+            raw.trim().startsWith("+") -> digits
+            digits.startsWith("00") -> digits.drop(2)
+            digits.length == 11 && digits.startsWith("0") -> "91" + digits.drop(1)
+            digits.length == 10 -> "91$digits"
+            else -> digits
+        }
+    }
+
+    /** Contacts whose name matches, best first: [{"name","number"}]. */
+    private fun findContacts(query: String): JSONArray {
+        val out = JSONArray()
+        val q = query.trim()
+        if (q.isEmpty()) return out
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER,
+            ContactsContract.CommonDataKinds.Phone.TYPE,
+            ContactsContract.CommonDataKinds.Phone.IS_SUPER_PRIMARY,
+        )
+        data class Hit(val id: Long, val name: String, var number: String, var rank: Int, var mobile: Boolean)
+        val byId = LinkedHashMap<Long, Hit>()
+        val lower = q.lowercase(Locale.ROOT)
+        contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI, projection,
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?", arrayOf("%$q%"), null,
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                val name = c.getString(1) ?: continue
+                val number = c.getString(2) ?: continue
+                val mobile = c.getInt(3) == ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE || c.getInt(4) == 1
+                val n = name.lowercase(Locale.ROOT)
+                val rank = when {
+                    n == lower -> 0
+                    n.startsWith("$lower ") || n.startsWith(lower) -> 1
+                    n.split(" ").any { it == lower } -> 2
+                    else -> 3
+                }
+                val old = byId[id]
+                if (old == null) byId[id] = Hit(id, name, number, rank, mobile)
+                else if (mobile && !old.mobile) { old.number = number; old.mobile = true }
+            }
+        }
+        byId.values.sortedWith(compareBy({ it.rank }, { it.name.length })).take(6).forEach {
+            out.put(JSONObject().put("name", it.name).put("number", it.number))
+        }
+        return out
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    @Suppress("DEPRECATION")
+    private fun smsManager(): SmsManager =
+        if (Build.VERSION.SDK_INT >= 31) getSystemService(SmsManager::class.java) else SmsManager.getDefault()
+
+    /** Opens the WhatsApp chat with the message typed. Returns "auto", "manual" or "error". */
+    private fun openWhatsApp(number: String, message: String, autoSend: Boolean): String {
+        val num = waNumber(number)
+        if (num.isEmpty()) return "error"
+        val uri = Uri.parse("https://api.whatsapp.com/send?phone=$num&text=" + Uri.encode(message))
+        val useAuto = autoSend && JarvisAccessibility.isOn()
+        if (useAuto) {
+            JarvisAccessibility.onResult = { ok, reason -> jsEvent("whatsapp", ok, reason) }
+            val job = JarvisAccessibility.PendingSend(message, System.currentTimeMillis() + 15000)
+            JarvisAccessibility.pending = job
+            handler.postDelayed({
+                if (JarvisAccessibility.pending === job) JarvisAccessibility.finish(false, "timeout")
+            }, 16000)
+        }
+        for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b", null)) {
+            val intent = Intent(Intent.ACTION_VIEW, uri)
+            if (pkg != null) intent.setPackage(pkg)
+            if (start(intent)) return if (useAuto) "auto" else "manual"
+        }
+        JarvisAccessibility.pending = null
+        return "error"
+    }
+
     private fun ttsEvent(id: String?, event: String) {
         runOnUiThread {
             web.evaluateJavascript(
@@ -516,6 +644,77 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun stopSpeaking() {
             tts?.stop()
+        }
+
+        @JavascriptInterface
+        fun hasPermission(kind: String): Boolean = permissionFor(kind)?.let { granted(it) } ?: false
+
+        @JavascriptInterface
+        fun requestPermission(kind: String) {
+            if (!trusted) return
+            val perm = permissionFor(kind) ?: return
+            runOnUiThread {
+                if (granted(perm)) jsEvent("permission", kind, true)
+                else requestPermissions(arrayOf(perm), 2)
+            }
+        }
+
+        /** Returns a JSON list of matching contacts, or {"error":"permission"}. */
+        @JavascriptInterface
+        fun findContact(name: String): String {
+            if (!trusted) return "[]"
+            if (!granted(Manifest.permission.READ_CONTACTS)) return "{\"error\":\"permission\"}"
+            return try {
+                findContacts(name).toString()
+            } catch (e: Exception) {
+                "[]"
+            }
+        }
+
+        @JavascriptInterface
+        fun autoSendReady(): Boolean = JarvisAccessibility.isOn()
+
+        @JavascriptInterface
+        fun sendWhatsApp(number: String, message: String, autoSend: Boolean): String {
+            if (!trusted) return "error"
+            return openWhatsApp(number, message, autoSend)
+        }
+
+        @JavascriptInterface
+        fun call(number: String): String {
+            if (!trusted || number.isBlank()) return "error"
+            val tel = Uri.parse("tel:" + number.filter { it.isDigit() || it == '+' })
+            if (granted(Manifest.permission.CALL_PHONE) && start(Intent(Intent.ACTION_CALL, tel))) return "calling"
+            return if (start(Intent(Intent.ACTION_DIAL, tel))) "dialer" else "error"
+        }
+
+        @JavascriptInterface
+        fun sendSms(number: String, message: String): String {
+            if (!trusted || number.isBlank() || message.isBlank()) return "error"
+            val to = number.filter { it.isDigit() || it == '+' }
+            if (granted(Manifest.permission.SEND_SMS)) {
+                try {
+                    val sms = smsManager()
+                    sms.sendMultipartTextMessage(to, null, sms.divideMessage(message), null, null)
+                    return "sent"
+                } catch (e: Exception) {
+                    // fall through to the Messages app
+                }
+            }
+            val compose = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$to")).putExtra("sms_body", message)
+            return if (start(compose)) "composer" else "error"
+        }
+
+        @JavascriptInterface
+        fun openAccessibilitySettings() {
+            if (!trusted) return
+            start(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+
+        @JavascriptInterface
+        fun openAppInfo() {
+            if (!trusted) return
+            openAppSettings(packageName)
         }
 
         @JavascriptInterface

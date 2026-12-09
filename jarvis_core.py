@@ -52,6 +52,8 @@ Allowed action types and arguments:
 - web_research: {"query":"search terms"}       (searches the web so you can answer with fresh facts)
 - site_search: {"site":"amazon|flipkart|youtube|wikipedia|...","query":"what to search"}  (search inside a website)
 - whatsapp_message: {"contact":"name","message":"exact text"}  (types the message in WhatsApp; the app asks the user before sending)
+- phone_call: {"contact":"name"}                (calls a contact from the phone; the app asks first)
+- sms_message: {"contact":"name","message":"exact text"}  (sends an SMS from the phone; the app asks first)
 - write_document: {"app":"notepad|word|google docs","text":"text to type","compose":false}  (compose=true: write the text from the user's description)
 - type_text: {"text":"text"}                    (types into the window that is in front)
 - press_key: {"keys":"enter|ctrl+s|..."}
@@ -92,7 +94,8 @@ TEXT_EXTENSIONS = {".txt", ".md", ".json", ".csv", ".js", ".html", ".css", ".py"
 
 ALL_ACTIONS = {"open_app", "open_website", "browser_search", "play_youtube", "web_research",
                "create_folder", "create_text_file", "list_files", "read_text_file",
-               "site_search", "whatsapp_message", "whatsapp_send", "write_document", "type_text", "press_key"}
+               "site_search", "whatsapp_message", "whatsapp_send", "write_document", "type_text", "press_key",
+               "phone_call", "sms_message"}
 # Actions that only read or open allowlisted things run straight away.
 # Actions that write to disk always need a "yes" first.
 # Set JARVIS_CONFIRM_ALL=1 to require confirmation for every action.
@@ -616,6 +619,8 @@ def describe_action(action):
         "site_search": f"search {a.get('site', '')} for {a.get('query', '')}",
         "whatsapp_message": f"message {a.get('contact', '')} on WhatsApp",
         "whatsapp_send": f"send \"{a.get('message', '')}\" to {a.get('contact', '')}",
+        "phone_call": f"call {a.get('contact', '')}",
+        "sms_message": f"text {a.get('contact', '')}",
         "write_document": f"write that in {a.get('app') or 'a document'}",
         "type_text": "type that",
         "press_key": f"press {a.get('keys', '')}",
@@ -663,6 +668,8 @@ def execute_action(action):
         return dc.whatsapp_draft(contact, message)
     if kind == "whatsapp_send":
         return dc.whatsapp_send()
+    if kind in ("phone_call", "sms_message"):
+        raise ValueError("Calls and SMS work in the JARVIS app on your phone.")
     if kind == "write_document":
         text = str(args.get("text", "")).strip()
         if not text:
@@ -894,7 +901,20 @@ def device_open(action):
         number = dc.contact_number(contact)
         q = urllib.parse.quote(message)
         return {"label": "WhatsApp", "url": dc.whatsapp_phone_link(contact, message),
-                "scheme": f"whatsapp://send?phone={number}&text={q}" if number else f"whatsapp://send?text={q}"}
+                "scheme": f"whatsapp://send?phone={number}&text={q}" if number else f"whatsapp://send?text={q}",
+                # The JARVIS Android app finds the contact on the phone, asks, then sends.
+                "native": {"kind": "whatsapp", "contact": contact, "message": message,
+                           "split": args.get("split", ""), "number": number or ""}}
+    if kind in ("phone_call", "sms_message"):
+        contact, message = str(args.get("contact", "")), str(args.get("message", ""))
+        number = dc.contact_number(contact) or ""
+        plus = ("+" + number) if number else ""
+        if kind == "phone_call":
+            return {"label": "Phone", "scheme": f"tel:{plus}",
+                    "native": {"kind": "call", "contact": contact, "number": plus}}
+        return {"label": "Messages", "scheme": f"sms:{plus}?body={urllib.parse.quote(message)}",
+                "native": {"kind": "sms", "contact": contact, "message": message, "number": plus,
+                           "split": args.get("split", "")}}
     return None
 
 
@@ -970,8 +990,10 @@ def run_actions(actions, client="laptop"):
                                     "open": target})
                     continue
                 if target:
-                    msg = ("WhatsApp opens with your message - tap Send." if act["type"] == "whatsapp_message"
-                           else f"Opening {target['label']}.")
+                    msg = {"whatsapp_message": "WhatsApp opens with your message - tap Send.",
+                           "phone_call": "Opening the dialer.",
+                           "sms_message": "Opening Messages with your text - tap Send."}.get(
+                        act["type"], f"Opening {target['label']}.")
                     results.append({"ok": True, "type": act["type"], "result": msg, "open": target,
                                     "open_url": target.get("url")})
                     continue
@@ -1111,7 +1133,32 @@ _WA = [  # WhatsApp phrasings -> (contact, message)
     r"^(?:open\s+whatsapp\s*(?:and|,)?\s*)?(?:send|write)\s+(?P<m>.+?)\s+to\s+(?P<c>[\w .]+?)\s+(?:on|in|via)\s+whats\s?app$",
     r"^(?:open\s+whatsapp\s*(?:and|,)?\s*)?(?:whats\s?app|message|text)\s+(?P<c>[\w .]+?)(?:\s+(?:on|in)\s+whats\s?app)?\s*(?:saying|that|:|,)\s*(?P<m>.+)$",
     r"^(?:tell)\s+(?P<c>[\w .]+?)\s+(?:on|in|via)\s+whats\s?app\s*(?:that|:|,)?\s*(?P<m>.+)$",
+    # "open whatsapp and Ravi send a message hii", "open whatsapp, Ravi, send hii"
+    r"^open\s+whats\s?app\s*(?:and|,)?\s*(?:to\s+)?(?!(?:and|send|sent|to|write|type)\b)(?P<c>\w[\w .]*?)\s*,?\s+(?:send|sent|type|write)\s+(?:a\s+|the\s+)?(?:message|msg|text)?\s*(?:saying|that|:)?\s*(?P<m>.+)$",
 ]
+# No word between the name and the message ("send a message to Ravi hii"): the phone (or
+# contacts.json) works out where the name ends.
+_WA_SPLIT = [
+    r"^(?:open\s+whats\s?app\s*(?:and|,)?\s*)?(?:send|write)\s+(?:a\s+)?(?:whats\s?app\s+)?(?:message|msg)\s+to\s+(?P<rest>.+?)(?:\s+(?:on|in|via)\s+whats\s?app)?$",
+    r"^(?:open\s+whats\s?app\s*(?:and|,)?\s*)?(?:message|whats\s?app)\s+(?P<rest>[\w .]+\s+\S.*)$",
+]
+_SMS = [
+    r"^(?:send\s+)?(?:an?\s+)?(?:sms|text message|normal message)\s+to\s+(?P<c>.+?)\s*(?:saying|that says|that|:|,)\s*(?P<m>.+)$",
+    r"^(?:sms)\s+(?P<c>[\w .]+?)\s*(?:saying|that|:|,)\s*(?P<m>.+)$",
+    r"^(?:send\s+)?(?P<m>.+?)\s+to\s+(?P<c>[\w .]+?)\s+(?:by|via|as an?|in)\s+(?:sms|text message)$",
+]
+_SMS_SPLIT = r"^(?:(?:send\s+)?(?:an?\s+)?(?:sms|text message)\s+to|sms)\s+(?P<rest>.+)$"
+_CALL = r"^(?:please\s+)?(?:call|dial|ring|phone|make\s+a\s+call\s+to|give\s+a\s+call\s+to)\s+(?!log\b|logs\b|history\b|me\b|it\b|this\b|that\b)(?P<c>[\w .'-]+?)(?:\s+(?:now|on (?:my )?(?:phone|mobile)|number))?$"
+
+
+def split_contact(rest):
+    """'Ravi Kumar hii how are you' -> ('Ravi Kumar', 'hii how are you') using contacts.json, else first word."""
+    words = str(rest).split()
+    known = dc.load_contacts()
+    for k in range(min(3, len(words) - 1), 0, -1):
+        if " ".join(words[:k]).lower() in known:
+            return " ".join(words[:k]), " ".join(words[k:])
+    return (words[0], " ".join(words[1:])) if len(words) > 1 else (rest, "")
 _DOC_WORDS = r"(?:a\s+|an\s+|the\s+|my\s+|new\s+)*(?:notepad|note pad|ms word|microsoft word|word document|word|google docs?|google document|docs?|document|text file)"
 _COMPOSE = re.compile(r"^(?:a|an|me a|me an)\s+(?:\w+\s+){0,3}(?:letter|email|mail|essay|paragraph|poem|story|note|summary|"
                       r"application|leave letter|report|speech|message|article|cover letter|resume|list)\b", re.I)
@@ -1132,6 +1179,28 @@ def _quick_control(text):
             if contact and message and len(contact) <= 40:
                 return {"say": f"Opening WhatsApp for {contact}.",
                         "actions": [{"type": "whatsapp_message", "args": {"contact": contact, "message": message}}]}
+    for pat in _SMS:
+        m = re.match(pat, orig, re.I)
+        if m and m.group("c").strip() and m.group("m").strip() and len(m.group("c")) <= 40:
+            contact = re.sub(r"^(to|my)\s+", "", m.group("c").strip(" ,.'\"")).strip()
+            return {"say": f"Texting {contact}.", "actions": [{"type": "sms_message", "args": {
+                "contact": contact, "message": m.group("m").strip().strip("'\"")}}]}
+    m = re.match(_SMS_SPLIT, orig, re.I)
+    if m and len(m.group("rest").split()) >= 2:
+        contact, message = split_contact(m.group("rest"))
+        return {"say": f"Texting {contact}.", "actions": [{"type": "sms_message", "args": {
+            "contact": contact, "message": message, "split": m.group("rest")}}]}
+    for pat in _WA_SPLIT:
+        m = re.match(pat, orig, re.I)
+        if m and len(m.group("rest").split()) >= 2:
+            rest = re.sub(r"^(to|my)\s+", "", m.group("rest").strip(" ,.'\""))
+            contact, message = split_contact(rest)
+            return {"say": f"Opening WhatsApp for {contact}.", "actions": [{"type": "whatsapp_message", "args": {
+                "contact": contact, "message": message, "split": rest}}]}
+    m = re.match(_CALL, orig, re.I)
+    if m and m.group("c").strip() and phone_app_key(m.group("c")) is None:
+        contact = re.sub(r"^(to|my)\s+", "", m.group("c").strip(" ,.'\"")).strip()
+        return {"say": f"Calling {contact}.", "actions": [{"type": "phone_call", "args": {"contact": contact}}]}
     # Documents: "open google docs and write ...", "write ... in notepad", "type in word: ..."
     m = (re.match(r"^(?:open\s+|start\s+|create\s+)?(?P<app>" + _DOC_WORDS + r")\s*(?:and|,)?\s*(?:write|type|dictate|put)(?:\s+down)?(?:\s+this)?\s*:?\s+(?P<t>.+)$", orig, re.I)
          or re.match(r"^(?:write|type|dictate)(?:\s+down)?\s+(?P<t>.+?)\s+(?:in|into|on)\s+(?P<app>" + _DOC_WORDS + r")$", orig, re.I)
