@@ -559,6 +559,9 @@ async function findPerson(n, viaVoice) {
 async function readMessages(n) {
   const N = window.AndroidJarvis;
   const names = { whatsapp: "WhatsApp", instagram: "Instagram", telegram: "Telegram", sms: "SMS", all: "" };
+  if (N.edition && N.edition() === "lite") {
+    return say("Reading your messages needs the full JARVIS app. JARVIS Lite can't do that, because Play Protect only allows it when JARVIS is installed from a laptop.");
+  }
   if (!N.notificationsReady()) {
     const el = addMessage("assistant", "To read your messages, turn on Notification access for JARVIS (JARVIS message reader). Then ask me again.");
     const b = document.createElement("button"); b.type = "button"; b.className = "secondary copy-btn";
@@ -629,6 +632,10 @@ async function nativeComm(n, viaVoice) {
   if (r === "auto") {
     const res = await done;
     return say(res && res.a ? `Sent to ${person.name}.` : "I typed the message but couldn't press Send. Please tap Send in WhatsApp.");
+  }
+  if (N.edition && N.edition() === "lite") {
+    addMessage("assistant", "Your message is ready in WhatsApp - tap Send.");
+    return speak("Your message is ready in WhatsApp. Tap Send.");
   }
   const el = addMessage("assistant", "Your message is ready in WhatsApp - tap Send. Want me to press Send for you next time? Turn on JARVIS auto-send:");
   const b = document.createElement("button"); b.type = "button"; b.className = "secondary copy-btn";

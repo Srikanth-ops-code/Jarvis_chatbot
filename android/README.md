@@ -7,6 +7,13 @@ It uses your phone's own speech recognition and voice.
 
 ## Install on your phone
 
+**Easiest - JARVIS Lite (installs straight from the phone):**
+https://github.com/Srikanth-ops-code/Jarvis_chatbot/releases/download/android-latest/JARVIS-lite.apk
+Everything except WhatsApp auto-send and reading messages aloud.
+
+**Full JARVIS:** Play Protect blocks installing it from a browser, so install it from a laptop with
+`install_over_wifi.bat` (Wireless debugging, no cable) or `install_jarvis_on_phone.bat` (USB).
+
 **If the phone says the app "can request access to sensitive data" and blocks it:** that's Play Protect's
 fraud protection, which blocks apps downloaded in a browser if they use accessibility or notification access.
 Install from your laptop over USB instead: run `install_jarvis_on_phone.bat` (steps are at the top of the file).

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- JARVIS Lite: removes the two services Play Protect blocks for browser installs. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <service android:name=".JarvisAccessibility" tools:node="remove" />
+        <service android:name=".JarvisNotifications" tools:node="remove" />
+    </application>
+</manifest>

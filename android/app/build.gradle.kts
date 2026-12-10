@@ -28,6 +28,25 @@ android {
         }
     }
 
+    // "full": everything (install from a laptop - Play Protect blocks browser installs of apps
+    //         that use accessibility / notification access).
+    // "lite": same app without auto-send and message reading - installs straight from the phone.
+    flavorDimensions += "edition"
+    productFlavors {
+        create("full") {
+            dimension = "edition"
+            buildConfigField("String", "EDITION", "\"full\"")
+        }
+        create("lite") {
+            dimension = "edition"
+            versionNameSuffix = "-lite"
+            buildConfigField("String", "EDITION", "\"lite\"")
+        }
+    }
+    buildFeatures {
+        buildConfig = true
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

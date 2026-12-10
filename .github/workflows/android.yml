@@ -49,23 +49,24 @@ jobs:
       - name: Bundle the speech helper into the app
         run: cp static/native.js android/app/src/main/assets/native.js
 
-      - name: Build APK
-        run: gradle -p android assembleRelease --no-daemon --stacktrace
+      - name: Build APKs (full + lite)
+        run: gradle -p android assembleFullRelease assembleLiteRelease --no-daemon --stacktrace
 
-      - name: Keep the APK as a build artifact
+      - name: Keep the APKs as build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: JARVIS-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: android/app/build/outputs/apk/*/release/*.apk
 
       - name: Publish download link
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp android/app/build/outputs/apk/release/app-release.apk JARVIS.apk
+          cp android/app/build/outputs/apk/full/release/app-full-release.apk JARVIS.apk
+          cp android/app/build/outputs/apk/lite/release/app-lite-release.apk JARVIS-lite.apk
           if ! gh release view android-latest >/dev/null 2>&1; then
             gh release create android-latest --target "$GITHUB_SHA" --title "JARVIS Android app" \
               --notes "Download JARVIS.apk on your phone and install it. This link always has the newest build."
           fi
-          gh release upload android-latest JARVIS.apk --clobber
+          gh release upload android-latest JARVIS.apk JARVIS-lite.apk --clobber
           echo "Download: https://github.com/${GITHUB_REPOSITORY}/releases/download/android-latest/JARVIS.apk"

@@ -594,6 +594,10 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun isNative(): Boolean = true
 
+        /** "full" or "lite" (lite has no auto-send or message reading). */
+        @JavascriptInterface
+        fun edition(): String = BuildConfig.EDITION
+
         @JavascriptInterface
         fun open(json: String): Boolean {
             if (!trusted) return false
